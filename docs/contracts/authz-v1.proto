@@ -1,0 +1,192 @@
+syntax = "proto3";
+
+package sovereign.iam.authz.v1;
+
+option java_multiple_files = true;
+option java_package = "io.salus.sovereign.iam.authz.v1";
+
+// Low-latency HTTP/2 gRPC Authorization & Token Introspection service (:8461)
+// operating exclusively over TLS 1.3 X25519MLKEM768 (rustls >= 0.23.46 + aws-lc-rs).
+service AuthzService {
+  // Evaluates a single hybrid RBAC O(1) + Zanzibar ReBAC Bounded-BFS + ABAC caveat check (p95 < 2 ms).
+  rpc Check(CheckRequest) returns (CheckResponse);
+
+  // Evaluates up to 64 checks in a single call sharing memoized graph traversal state.
+  rpc BatchCheck(BatchCheckRequest) returns (BatchCheckResponse);
+
+  // Expands the effective userset tree for policy debugging and compliance audits.
+  rpc Expand(ExpandRequest) returns (ExpandResponse);
+
+  // Lists all object IDs of `object_type` for which `subject` holds `relation`.
+  rpc ListObjects(ListObjectsRequest) returns (ListObjectsResponse);
+
+  // Lists all subjects holding `relation` on `object`.
+  rpc LookupSubjects(LookupSubjectsRequest) returns (LookupSubjectsResponse);
+
+  // Atomically writes and deletes relationship tuples, returning the new monotonic Zookie.
+  rpc WriteTuples(WriteTuplesRequest) returns (WriteTuplesResponse);
+
+  // Fast internal token introspection for Phantom 256-bit, EdDSA 3-part, and Hybrid PQC 4-part tokens.
+  rpc IntrospectToken(IntrospectTokenRequest) returns (IntrospectTokenResponse);
+}
+
+enum ConsistencyMode {
+  CONSISTENCY_MODE_UNSPECIFIED = 0;
+  CONSISTENCY_MODE_MINIMIZE_LATENCY = 1;
+  CONSISTENCY_MODE_AT_LEAST_AS_FRESH = 2;
+  CONSISTENCY_MODE_FULLY_CONSISTENT = 3;
+}
+
+message Consistency {
+  ConsistencyMode mode = 1;
+  // Monotonic uint64 tuple revision token preventing the Zanzibar New Enemy Problem.
+  uint64 at_least_as_fresh_zookie = 2;
+}
+
+message CaveatContext {
+  string client_ip = 1;
+  repeated string amr = 2;
+  string request_time_rfc3339 = 3;
+  map<string, string> attributes = 4;
+  map<string, int64> numeric_attributes = 5;
+}
+
+message CaveatBinding {
+  string caveat_name = 1;
+  string params_json = 2;
+}
+
+message RelationshipTuple {
+  // Format: "<namespace>:<object_id>", e.g. "folder:eng-specs"
+  string object = 1;
+  // Format: "<relation>", e.g. "editor"
+  string relation = 2;
+  // Format: "<type>:<id>" or "<type>:<id>#<relation>", e.g. "group:platform#member"
+  string subject = 3;
+  CaveatBinding caveat = 4;
+}
+
+message CheckRequest {
+  string tenant_id = 1;
+  string subject = 2;
+  string relation = 3;
+  string object = 4;
+  Consistency consistency = 5;
+  CaveatContext context = 6;
+  string correlation_id = 7;
+}
+
+message CheckResponse {
+  bool allowed = 1;
+  uint64 evaluated_zookie = 2;
+  // One of: "rbac_fast_path", "rebac_cache", "rebac_graph", "denied_max_depth", "denied_caveat"
+  string resolution_path = 3;
+  uint32 visited_hops = 4;
+  uint64 latency_micros = 5;
+}
+
+message BatchCheckItem {
+  string subject = 1;
+  string relation = 2;
+  string object = 3;
+  CaveatContext context = 4;
+}
+
+message BatchCheckRequest {
+  string tenant_id = 1;
+  Consistency consistency = 2;
+  // Must contain between 1 and 64 items.
+  repeated BatchCheckItem checks = 3;
+  string correlation_id = 4;
+}
+
+message BatchCheckResponse {
+  uint64 evaluated_zookie = 1;
+  repeated CheckResponse results = 2;
+}
+
+message ExpandRequest {
+  string tenant_id = 1;
+  string relation = 2;
+  string object = 3;
+  Consistency consistency = 4;
+  string correlation_id = 5;
+}
+
+message UsersetTreeNode {
+  string node_kind = 1; // "leaf", "union", "intersection", "exclusion", "tuple_to_userset"
+  string label = 2;
+  repeated string direct_subjects = 3;
+  repeated UsersetTreeNode children = 4;
+}
+
+message ExpandResponse {
+  uint64 evaluated_zookie = 1;
+  UsersetTreeNode root = 2;
+}
+
+message ListObjectsRequest {
+  string tenant_id = 1;
+  string subject = 2;
+  string relation = 3;
+  string object_type = 4;
+  Consistency consistency = 5;
+  CaveatContext context = 6;
+  uint32 limit = 7;
+  string correlation_id = 8;
+}
+
+message ListObjectsResponse {
+  uint64 evaluated_zookie = 1;
+  repeated string object_ids = 2;
+}
+
+message LookupSubjectsRequest {
+  string tenant_id = 1;
+  string object = 2;
+  string relation = 3;
+  string subject_type = 4;
+  Consistency consistency = 5;
+  CaveatContext context = 6;
+  string correlation_id = 7;
+}
+
+message LookupSubjectsResponse {
+  uint64 evaluated_zookie = 1;
+  repeated string subject_ids = 2;
+}
+
+message WriteTuplesRequest {
+  string tenant_id = 1;
+  repeated RelationshipTuple writes = 2;
+  repeated RelationshipTuple deletes = 3;
+  string idempotency_key = 4;
+  string correlation_id = 5;
+}
+
+message WriteTuplesResponse {
+  uint64 zookie = 1;
+  uint32 written_count = 2;
+  uint32 deleted_count = 3;
+  string committed_at_rfc3339 = 4;
+}
+
+message IntrospectTokenRequest {
+  string tenant_id = 1;
+  string raw_token = 2;
+  string correlation_id = 3;
+}
+
+message IntrospectTokenResponse {
+  bool active = 1;
+  // "phantom_opaque", "oidc_eddsa", or "hybrid_pqc_mldsa65"
+  string token_format = 2;
+  string principal_id = 3;
+  string tenant_id = 4;
+  repeated string scopes = 5;
+  repeated string amr = 6;
+  int64 exp_unix = 7;
+  string suite_id = 8;
+  string delegation_id = 9;
+  string artifact_sha256 = 10;
+}

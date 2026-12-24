@@ -1,0 +1,127 @@
+name: Salus IAM Auth CI
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: "-C link-arg=-Wl,-z,relro,-z,now -C link-arg=-Wl,-z,noexecstack"
+
+jobs:
+  rust-check-and-test:
+    name: Rust fmt, Clippy & Workspace Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install native build dependencies (aws-lc-rs & protoc)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake \
+            gcc \
+            g++ \
+            jq \
+            libc6-dev \
+            make \
+            perl \
+            pkg-config \
+            protobuf-compiler
+
+      - name: Setup Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo registry and build artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run Clippy lints (-D warnings)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Enforce hexagonal workspace boundaries & dalek 3.x invariant
+        run: |
+          test -f LICENSE
+          test -f Cargo.lock
+          grep -A1 '^name = "ed25519-dalek"$' Cargo.lock | grep -q 'version = "3\.'
+          grep -A1 '^name = "x25519-dalek"$' Cargo.lock | grep -q 'version = "3\.'
+          ! grep -A1 '^name = "\(ed25519\|x25519\)-dalek"$' Cargo.lock | grep -q 'version = "2\.'
+
+          VIOLATIONS="$(cargo metadata --no-deps --format-version 1 | jq -r '
+            .packages[] as $p |
+            ($p.dependencies[] | select(.kind == null or .kind == "build")) as $d |
+            if (($p.name | startswith("bc-")) and ($d.name | startswith("bc-")) and ($p.name != $d.name)) then
+              "FORBIDDEN bc->bc edge: \($p.name) -> \($d.name)"
+            elif (($p.name | startswith("kernel-")) and ($d.name | startswith("bc-"))) then
+              "FORBIDDEN kernel->bc edge: \($p.name) -> \($d.name)"
+            elif ($p.name == "iam-pqc-sdk" and (($d.name | startswith("bc-")) or $d.name == "sqlx")) then
+              "FORBIDDEN sdk->db/bc edge: \($p.name) -> \($d.name)"
+            else
+              empty
+            end
+          ')"
+          if [ -n "$VIOLATIONS" ]; then
+            echo "Workspace boundary violation:"
+            echo "$VIOLATIONS"
+            exit 1
+          fi
+
+      - name: Run workspace test suite (NIST FIPS 203/204/205 KATs, AuthN, OAuth 2.1, SCIM, Zanzibar & WORM)
+        run: cargo test --workspace
+
+  docker-build:
+    name: Docker Multi-Stage Build & Compose Validation
+    runs-on: ubuntu-latest
+    needs: rust-check-and-test
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate Docker Compose & preflight script
+        run: |
+          docker compose --env-file .env.example config -q
+          MIN_AVAILABLE_RAM_MIB=512 MIN_ZEROSWAP_TOTAL_RAM_MIB=1024 \
+            ./deploy/preflight-check.sh --env-file .env.example --validate-template --upgrade
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build iam-server runtime image
+        run: |
+          docker build \
+            --file Dockerfile \
+            --target iam-server \
+            --build-arg VERSION=1.0.0 \
+            --build-arg VCS_REF="${GITHUB_SHA}" \
+            --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            --tag salus-iam-auth/iam-server:ci \
+            .
+
+      - name: Build iam-worker runtime image
+        run: |
+          docker build \
+            --file Dockerfile \
+            --target iam-worker \
+            --build-arg VERSION=1.0.0 \
+            --build-arg VCS_REF="${GITHUB_SHA}" \
+            --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            --tag salus-iam-auth/iam-worker:ci \
+            .

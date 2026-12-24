@@ -1,0 +1,117 @@
+# =============================================================================
+# Salus IAM Auth — GitLab CI/CD Pipeline
+# License: Apache-2.0
+# Ports: :8460 (HTTPS REST/OIDC/SCIM PQC), :8461 (gRPC AuthZ), :8462 (Metrics)
+# =============================================================================
+
+stages:
+  - validate
+  - test
+  - build
+  - security
+  - deploy
+
+variables:
+  CARGO_HOME: "$CI_PROJECT_DIR/.cargo"
+  CARGO_TERM_COLOR: "always"
+  RUSTFLAGS: "-C link-arg=-Wl,-z,relro,-z,now -C link-arg=-Wl,-z,noexecstack"
+  RUST_CI_IMAGE: "rust:1.100.1-slim-bookworm"
+  DOCKER_CLI_IMAGE: "docker:27.5-cli"
+  ALPINE_CI_IMAGE: "alpine:3.21"
+  DEPLOY_TARGET_ENV: "production"
+
+default:
+  interruptible: true
+
+.rust_cache:
+  cache:
+    key: "sovereign-iam-cargo-${CI_COMMIT_REF_SLUG}"
+    paths:
+      - .cargo/bin/
+      - .cargo/registry/index/
+      - .cargo/registry/cache/
+      - target/
+
+validate:architecture-and-lints:
+  stage: validate
+  extends: .rust_cache
+  image:
+    name: $RUST_CI_IMAGE
+    pull_policy: [if-not-present, always]
+  before_script:
+    - export DEBIAN_FRONTEND=noninteractive
+    - apt-get update && apt-get install -y --no-install-recommends cmake gcc g++ libc6-dev make perl pkg-config protobuf-compiler ca-certificates jq && rm -rf /var/lib/apt/lists/*
+    - rustup component add rustfmt clippy
+  script:
+    - cargo fmt --all -- --check
+    - cargo clippy --workspace --all-targets -- -D warnings
+    - |
+      VIOLATIONS="$(cargo metadata --no-deps --format-version 1 | jq -r '
+        .packages[] as $p |
+        ($p.dependencies[] | select(.kind == null or .kind == "build")) as $d |
+        if (($p.name | startswith("bc-")) and ($d.name | startswith("bc-")) and ($p.name != $d.name)) then
+          "FORBIDDEN bc->bc edge: \($p.name) -> \($d.name)"
+        elif (($p.name | startswith("kernel-")) and ($d.name | startswith("bc-"))) then
+          "FORBIDDEN kernel->bc edge: \($p.name) -> \($d.name)"
+        elif ($p.name == "iam-pqc-sdk" and (($d.name | startswith("bc-")) or $d.name == "sqlx")) then
+          "FORBIDDEN sdk->db/bc edge: \($p.name) -> \($d.name)"
+        else
+          empty
+        end
+      ')"
+      if [ -n "$VIOLATIONS" ]; then
+        echo "CRITICAL [AD-01]: Workspace boundary violation:"
+        echo "$VIOLATIONS"
+        exit 1
+      fi
+
+test:pqc-kats-and-authz:
+  stage: test
+  extends: .rust_cache
+  image:
+    name: $RUST_CI_IMAGE
+    pull_policy: [if-not-present, always]
+  before_script:
+    - export DEBIAN_FRONTEND=noninteractive
+    - apt-get update && apt-get install -y --no-install-recommends cmake gcc g++ libc6-dev make perl pkg-config protobuf-compiler ca-certificates && rm -rf /var/lib/apt/lists/*
+  script:
+    - cargo test --workspace --all-targets
+
+build:compose-and-binaries:
+  stage: build
+  image:
+    name: $DOCKER_CLI_IMAGE
+    pull_policy: [if-not-present, always]
+  script:
+    - test -f Dockerfile
+    - test -f docker-compose.yml
+    - test -f .env.example
+    - docker compose --env-file .env.example config -q
+
+security:zero-secrets-and-advisories:
+  stage: security
+  image:
+    name: $ALPINE_CI_IMAGE
+    pull_policy: [if-not-present, always]
+  script:
+    - "! test -f .env"
+    - test -f LICENSE
+    - test -f Cargo.lock
+    - grep -A1 '^name = "ed25519-dalek"$' Cargo.lock | grep -q 'version = "3\.'
+    - grep -A1 '^name = "x25519-dalek"$' Cargo.lock | grep -q 'version = "3\.'
+    - "! grep -A1 '^name = \"\\(ed25519\\|x25519\\)-dalek\"$' Cargo.lock | grep -q 'version = \"2\\.'"
+    - "! grep -RInE 'BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY' crates/ bins/ migrations/ || exit 1"
+
+deploy:preflight-gate:
+  stage: deploy
+  image:
+    name: $ALPINE_CI_IMAGE
+    pull_policy: [if-not-present, always]
+  when: manual
+  only:
+    - main
+  before_script:
+    - apk add --no-cache bash iproute2 openssl
+  script:
+    - MIN_AVAILABLE_RAM_MIB=512 MIN_ZEROSWAP_TOTAL_RAM_MIB=1024 ./deploy/preflight-check.sh --env-file .env.example --validate-template
+    - echo "Validated deployment preflight for environment ${DEPLOY_TARGET_ENV} (:8460..8469)"

@@ -1,0 +1,23 @@
+[package]
+name = "kernel-vault"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+async-trait.workspace = true
+http.workspace = true
+kernel-http-guard.workspace = true
+kernel-pqc.workspace = true
+kernel-types.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true

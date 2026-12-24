@@ -1,0 +1,20 @@
+[package]
+name = "kernel-observability"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+axum.workspace = true
+hex.workspace = true
+http.workspace = true
+kernel-pqc.workspace = true
+kernel-types.workspace = true
+serde.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+uuid.workspace = true

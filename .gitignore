@@ -1,0 +1,27 @@
+# Build & Cargo artifacts
+/target/
+!/Cargo.lock
+**/.cargo/
+**/*.rs.bk
+
+# Secrets & local environment (NEVER COMMIT)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.enc
+.vault_key
+
+# Node / SDK / IDE / OS
+node_modules/
+dist/
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.log
+tmp/
+/backups/

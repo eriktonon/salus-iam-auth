@@ -1,0 +1,294 @@
+# =============================================================================
+# Salus IAM Auth v1 (runtime sovereign-iam) — Production-Grade Docker Compose Stack
+# Host Requirements: >= 4 GiB RAM (recommended >= 16 GiB RAM or configured swap)
+# Dedicated Port Range: :8460..8469
+#   - :8460               -> iam-server HTTPS REST / OIDC / OAuth 2.1 / SCIM 2.0
+#   - :8461               -> iam-server HTTP/2 gRPC AuthZ (Zanzibar < 2 ms p95)
+#   - 127.0.0.1:8462      -> iam-server Loopback Prometheus /metrics
+#   - 127.0.0.1:8469      -> sovereign-iam-db Loopback PostgreSQL 16 (7 schemas)
+#   - (zero host ports)   -> iam-worker Async Outbox & SLH-DSA WORM daemon
+# =============================================================================
+
+name: sovereign-iam
+
+services:
+  sovereign-iam-db:
+    image: postgres:16.8-alpine3.21
+    container_name: sovereign_iam_db
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${IAM_DB_HOST_PORT:-8469}:5432"
+    environment:
+      POSTGRES_DB: "${POSTGRES_DB:-sovereign_iam}"
+      POSTGRES_USER: "${POSTGRES_USER:-sovereign_iam}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be injected from Vault or .env}"
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256 --auth-local=scram-sha-256 --data-checksums"
+      PGDATA: /var/lib/postgresql/data/pgdata
+    # Tuning aligned with docs/database-model.md §5.2 connection pool budget (60 >= 20 + 8 + 32)
+    command:
+      - postgres
+      - -c
+      - max_connections=${IAM_PG_MAX_CONNECTIONS:-60}
+      - -c
+      - superuser_reserved_connections=4
+      - -c
+      - password_encryption=scram-sha-256
+      - -c
+      - shared_buffers=256MB
+      - -c
+      - effective_cache_size=768MB
+      - -c
+      - work_mem=8MB
+      - -c
+      - maintenance_work_mem=128MB
+      - -c
+      - random_page_cost=1.1
+      - -c
+      - autovacuum_vacuum_scale_factor=0.02
+      - -c
+      - autovacuum_analyze_scale_factor=0.01
+      - -c
+      - autovacuum_naptime=10s
+      - -c
+      - idle_in_transaction_session_timeout=3000ms
+      - -c
+      - lock_timeout=1500ms
+      - -c
+      - statement_timeout=5000ms
+      - -c
+      - shared_preload_libraries=pg_stat_statements
+    volumes:
+      - sovereign_iam_pgdata:/var/lib/postgresql/data
+      - ./migrations:/docker-entrypoint-initdb.d:ro
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+      - /run/postgresql:rw,noexec,nosuid,size=16m
+    shm_size: 384m
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          pg_isready -h 127.0.0.1 -p 5432 -U "$${POSTGRES_USER:-sovereign_iam}" -d "$${POSTGRES_DB:-sovereign_iam}" >/dev/null
+          && PGPASSWORD="$${POSTGRES_PASSWORD}" psql -h 127.0.0.1 -p 5432 -U "$${POSTGRES_USER:-sovereign_iam}" -d "$${POSTGRES_DB:-sovereign_iam}" -tAc
+          "SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name IN ('kernel','tenants','defense','authn','federation','authz','audit')"
+          | grep -qx '7'
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+    deploy:
+      resources:
+        limits:
+          cpus: "1.50"
+          memory: 1024M
+          pids: 256
+        reservations:
+          cpus: "0.25"
+          memory: 256M
+    networks:
+      - sovereign-iam-net
+
+  iam-server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: iam-server
+      args:
+        VERSION: "${IAM_VERSION:-1.0.0}"
+        VCS_REF: "${IAM_VCS_REF:-main}"
+    image: "${IAM_SERVER_IMAGE:-salus-iam-auth/iam-server}:${IAM_IMAGE_TAG:-1.0.0}"
+    container_name: sovereign_iam_server
+    restart: unless-stopped
+    user: "10001:10001"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "${IAM_HTTPS_PORT:-8460}:8460"
+      - "${IAM_GRPC_PORT:-8461}:8461"
+      - "127.0.0.1:${IAM_METRICS_PORT:-8462}:8462"
+    environment:
+      IAM_ENV: "${IAM_ENV:-production}"
+      IAM_LOG_LEVEL: "${IAM_LOG_LEVEL:-info}"
+      IAM_LOG_FORMAT: "${IAM_LOG_FORMAT:-json}"
+      IAM_ISSUER_BASE_URL: "${IAM_ISSUER_BASE_URL:-https://localhost:8460}"
+      IAM_HTTPS_BIND_ADDR: "${IAM_HTTPS_BIND_ADDR:-0.0.0.0:8460}"
+      IAM_GRPC_BIND_ADDR: "${IAM_GRPC_BIND_ADDR:-0.0.0.0:8461}"
+      IAM_METRICS_BIND_ADDR: "${IAM_METRICS_BIND_ADDR:-0.0.0.0:8462}"
+      # PostgreSQL 16 Pool Budget (AD-03: hard cap = 20 connections)
+      DATABASE_URL: "postgres://${POSTGRES_USER:-sovereign_iam}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be injected from Vault or .env}@sovereign-iam-db:5432/${POSTGRES_DB:-sovereign_iam}?sslmode=${IAM_PG_SSLMODE:-prefer}"
+      IAM_DATABASE_URL: "postgres://${POSTGRES_USER:-sovereign_iam}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be injected from Vault or .env}@sovereign-iam-db:5432/${POSTGRES_DB:-sovereign_iam}?sslmode=${IAM_PG_SSLMODE:-prefer}"
+      IAM_SERVER_DB_MAX_CONNS: "${IAM_SERVER_DB_MAX_CONNS:-20}"
+      IAM_DB_MAX_CONNECTIONS: "${IAM_SERVER_DB_MAX_CONNS:-20}"
+      IAM_DB_MIN_CONNECTIONS: "${IAM_SERVER_DB_MIN_CONNS:-2}"
+      IAM_DB_ACQUIRE_TIMEOUT_MS: "${IAM_DB_ACQUIRE_TIMEOUT_MS:-1500}"
+      IAM_DB_IDLE_TIMEOUT_SECS: "${IAM_DB_IDLE_TIMEOUT_SECS:-300}"
+      # Argon2id Memory Semaphore Bulkhead (AD-03: 8 * 64 MiB <= 512 MiB ceiling)
+      IAM_ARGON2_MAX_CONCURRENT: "${IAM_ARGON2_MAX_CONCURRENT:-8}"
+      IAM_ARGON2_ACQUIRE_TIMEOUT_MS: "${IAM_ARGON2_ACQUIRE_TIMEOUT_MS:-250}"
+      IAM_ARGON2_MEMORY_KIB: "${IAM_ARGON2_MEMORY_KIB:-65536}"
+      IAM_ARGON2_ITERATIONS: "${IAM_ARGON2_ITERATIONS:-3}"
+      IAM_ARGON2_PARALLELISM: "${IAM_ARGON2_PARALLELISM:-1}"
+      # HTTP KV v2 Vault Integration (HashiCorp Vault / OpenBao)
+      IAM_VAULT_URL: "${IAM_VAULT_URL:-https://10.20.30.10:8200}"
+      IAM_VAULT_KEK_MOUNT: "${IAM_VAULT_KEK_MOUNT:-sovereign-iam/pqc-kek}"
+      IAM_VAULT_ROLE_ID: "${IAM_VAULT_ROLE_ID:-}"
+      IAM_VAULT_TOKEN: "${IAM_VAULT_TOKEN:?IAM_VAULT_TOKEN must be injected from Vault runtime}"
+      IAM_VAULT_CA_CERT_PATH: "${IAM_VAULT_CA_CERT_PATH:-/etc/sovereign-iam/certs/internal-root-ca.crt}"
+      IAM_VAULT_TIMEOUT_MS: "${IAM_VAULT_TIMEOUT_MS:-1500}"
+      # NIST FIPS 203/204/205 PQC & TLS 1.3 X25519MLKEM768
+      IAM_PQC_STRICT_KAT: "${IAM_PQC_STRICT_KAT:-true}"
+      IAM_TLS_ENABLED: "${IAM_TLS_ENABLED:-false}"
+      IAM_TLS_MIN_VERSION: "${IAM_TLS_MIN_VERSION:-1.3}"
+      IAM_TLS_HYBRID_GROUP: "${IAM_TLS_HYBRID_GROUP:-X25519MLKEM768}"
+      IAM_TLS_CERT_PATH: "${IAM_TLS_CERT_PATH:-/etc/sovereign-iam/certs/iam-server.crt}"
+      IAM_TLS_KEY_PATH: "${IAM_TLS_KEY_PATH:-/etc/sovereign-iam/certs/iam-server.key}"
+      IAM_TLS_CA_CERT: "${IAM_TLS_CA_CERT:-/etc/ssl/certs/ca-certificates.crt}"
+      IAM_TLS_HEALTH_SNI: "${IAM_TLS_HEALTH_SNI:-localhost}"
+      # Bootstrap, Master KEK Seed & BotDefensePort 3-Tier Server-Side Gate
+      IAM_PQC_MASTER_SEED_HEX: "${IAM_PQC_MASTER_SEED_HEX:?IAM_PQC_MASTER_SEED_HEX must be injected from Vault}"
+      IAM_BOOTSTRAP_SETUP_TOKEN: "${IAM_BOOTSTRAP_SETUP_TOKEN:?IAM_BOOTSTRAP_SETUP_TOKEN must be set}"
+      IAM_BOT_DEFENSE_HMAC_SECRET: "${IAM_BOT_DEFENSE_HMAC_SECRET:?IAM_BOT_DEFENSE_HMAC_SECRET must be set}"
+      IAM_TRUST_PROXY_HEADERS: "${IAM_TRUST_PROXY_HEADERS:-false}"
+      IAM_CONTROL_PLANE_AUDIENCE: "${IAM_CONTROL_PLANE_AUDIENCE:-sovereign-iam-api}"
+      IAM_BOT_TIER0_RPS_LIMIT: "${IAM_BOT_TIER0_RPS_LIMIT:-30}"
+      IAM_BOT_TIER2_TIMEOUT_MS: "${IAM_BOT_TIER2_TIMEOUT_MS:-1500}"
+      IAM_LAN_ALLOWLIST_CIDR: "${IAM_LAN_ALLOWLIST_CIDR:-10.20.30.0/24}"
+    depends_on:
+      sovereign-iam-db:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          if [ "$${IAM_TLS_ENABLED:-false}" = "true" ]; then
+            resp="$$(curl -fsS --max-time 3 --cacert "$${IAM_TLS_CA_CERT:-/etc/ssl/certs/ca-certificates.crt}" --resolve "$${IAM_TLS_HEALTH_SNI:-localhost}:8460:127.0.0.1" "https://$${IAM_TLS_HEALTH_SNI:-localhost}:8460/health")";
+          else
+            resp="$$(curl -fsS --max-time 3 http://127.0.0.1:8460/health)";
+          fi
+          && printf '%s' "$$resp" | grep -Eq '"pqc_kat_verified"[[:space:]]*:[[:space:]]*true'
+          && printf '%s' "$$resp" | grep -Eq '"status"[[:space:]]*:[[:space:]]*"ok"'
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    # 768 MiB = 512 MiB Argon2id semaphore ceiling (8 * 64 MiB) + 256 MiB runtime/LRU headroom
+    deploy:
+      resources:
+        limits:
+          cpus: "2.00"
+          memory: 768M
+          pids: 256
+        reservations:
+          cpus: "0.25"
+          memory: 192M
+    networks:
+      - sovereign-iam-net
+
+  iam-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: iam-worker
+      args:
+        VERSION: "${IAM_VERSION:-1.0.0}"
+        VCS_REF: "${IAM_VCS_REF:-main}"
+    image: "${IAM_WORKER_IMAGE:-salus-iam-auth/iam-worker}:${IAM_IMAGE_TAG:-1.0.0}"
+    container_name: sovereign_iam_worker
+    restart: unless-stopped
+    # INVARIANT: Background daemon — ZERO host ports exposed!
+    user: "10001:10001"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      IAM_ENV: "${IAM_ENV:-production}"
+      IAM_LOG_LEVEL: "${IAM_LOG_LEVEL:-info}"
+      IAM_LOG_FORMAT: "${IAM_LOG_FORMAT:-json}"
+      IAM_WORKER_HEALTH_PORT: "${IAM_WORKER_HEALTH_PORT:-8462}"
+      # PostgreSQL 16 Worker Pool Budget (AD-03: hard cap = 8 connections)
+      DATABASE_URL: "postgres://${POSTGRES_USER:-sovereign_iam}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be injected from Vault or .env}@sovereign-iam-db:5432/${POSTGRES_DB:-sovereign_iam}?sslmode=${IAM_PG_SSLMODE:-prefer}"
+      IAM_DATABASE_URL: "postgres://${POSTGRES_USER:-sovereign_iam}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be injected from Vault or .env}@sovereign-iam-db:5432/${POSTGRES_DB:-sovereign_iam}?sslmode=${IAM_PG_SSLMODE:-prefer}"
+      IAM_WORKER_DB_MAX_CONNS: "${IAM_WORKER_DB_MAX_CONNS:-8}"
+      IAM_DB_MAX_CONNECTIONS: "${IAM_WORKER_DB_MAX_CONNS:-8}"
+      IAM_DB_MIN_CONNECTIONS: "${IAM_WORKER_DB_MIN_CONNS:-1}"
+      IAM_DB_ACQUIRE_TIMEOUT_MS: "${IAM_DB_ACQUIRE_TIMEOUT_MS:-1500}"
+      # HTTP KV v2 Vault & PQC KATs (SLH-DSA-SHAKE-128f WORM signing)
+      IAM_PQC_STRICT_KAT: "${IAM_PQC_STRICT_KAT:-true}"
+      IAM_PQC_MASTER_SEED_HEX: "${IAM_PQC_MASTER_SEED_HEX:?IAM_PQC_MASTER_SEED_HEX must be injected from Vault}"
+      IAM_VAULT_URL: "${IAM_VAULT_URL:-https://10.20.30.10:8200}"
+      IAM_VAULT_KEK_MOUNT: "${IAM_VAULT_KEK_MOUNT:-sovereign-iam/pqc-kek}"
+      IAM_VAULT_ROLE_ID: "${IAM_VAULT_ROLE_ID:-}"
+      IAM_VAULT_TOKEN: "${IAM_VAULT_TOKEN:?IAM_VAULT_TOKEN must be injected from Vault runtime}"
+      IAM_VAULT_CA_CERT_PATH: "${IAM_VAULT_CA_CERT_PATH:-/etc/sovereign-iam/certs/internal-root-ca.crt}"
+      IAM_VAULT_TIMEOUT_MS: "${IAM_VAULT_TIMEOUT_MS:-1500}"
+      IAM_TLS_CA_CERT: "${IAM_TLS_CA_CERT:-/etc/ssl/certs/ca-certificates.crt}"
+      # Outbox SKIP LOCKED, Dual HTTP Guard & WORM Anchor Cadence
+      IAM_LAN_ALLOWLIST_CIDR: "${IAM_LAN_ALLOWLIST_CIDR:-10.20.30.0/24}"
+      IAM_OUTBOX_POLL_INTERVAL_MS: "${IAM_OUTBOX_POLL_INTERVAL_MS:-500}"
+      IAM_OUTBOX_BATCH_SIZE: "${IAM_OUTBOX_BATCH_SIZE:-32}"
+      IAM_WORM_ANCHOR_INTERVAL_SECS: "${IAM_WORM_ANCHOR_INTERVAL_SECS:-60}"
+      IAM_WORM_ANCHOR_BATCH_EVENTS: "${IAM_WORM_ANCHOR_BATCH_EVENTS:-1000}"
+      IAM_WORM_S3_ENDPOINT: "${IAM_WORM_S3_ENDPOINT:-https://s3-worm.salus.internal:9000}"
+      IAM_WORM_BUCKET: "${IAM_WORM_BUCKET:-sovereign-iam-worm}"
+      IAM_WAZUH_SYSLOG_ENDPOINT: "${IAM_WAZUH_SYSLOG_ENDPOINT:-siem.salus.internal:1514}"
+    depends_on:
+      sovereign-iam-db:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          port="$${IAM_WORKER_HEALTH_PORT:-8462}";
+          port_hex="$$(printf '%04X' "$$port")";
+          if grep -iqs ":$${port_hex} 0A" /proc/net/tcp /proc/net/tcp6 2>/dev/null; then
+            resp="$$(curl -fsS --max-time 3 "http://127.0.0.1:$${port}/health")"
+            && printf '%s' "$$resp" | grep -Eq '"pqc_kat_verified"[[:space:]]*:[[:space:]]*true';
+          else
+            grep -aqs '/usr/local/bin/[i]am-worker' /proc/[0-9]*/cmdline
+            && ! grep -qs '^State:[[:space:]]*[ZT]' /proc/[0-9]*/status;
+          fi
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    deploy:
+      resources:
+        limits:
+          cpus: "1.00"
+          memory: 256M
+          pids: 128
+        reservations:
+          cpus: "0.20"
+          memory: 64M
+    networks:
+      - sovereign-iam-net
+
+networks:
+  sovereign-iam-net:
+    name: sovereign_iam_internal_net
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.enable_icc: "true"
+
+volumes:
+  sovereign_iam_pgdata:
+    name: sovereign_iam_pgdata

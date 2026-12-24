@@ -1,0 +1,2384 @@
+openapi: 3.1.0
+info:
+  title: Salus IAM Auth — Multi-Tenant PQC Identity, IdP Federation & Zanzibar AuthZ API
+  version: 1.0.0
+  summary: >-
+    OpenAPI 3.1 contract for Salus IAM Auth (runtime sovereign-iam) covering Build-to-Manage health probes,
+    NIST FIPS 203/204/205 Post-Quantum Cryptography posture & CycloneDX 1.6 CBOM, 3-Tier server-side
+    BotDefensePort (zero visual CAPTCHA, zero PoW brute-force, zero WAN SPOF), Primary IdP (Argon2id,
+    WebAuthn Passkeys, OAuth 2.1 PAR + PKCE S256, Tri-Modal Split-Token & RFC 8693 Hybrid PQC Token Exchange),
+    Upstream Federation Broker & SCIM 2.0 Atomic Offboarding, Hybrid RBAC + Zanzibar ReBAC + ABAC AuthZ Engine,
+    and SLH-DSA WORM Audit Anchors.
+  description: >-
+    Clean-Room Standalone Modular Monolith in Rust 2024 + PostgreSQL 16 (:8469).
+    All HTTP endpoints listen on :8460 over TLS 1.3 X25519MLKEM768 (rustls >= 0.23.46 + aws-lc-rs).
+    Classical Ed25519 / X25519 primitives strictly enforce dalek 3.0.0 (RUSTSEC-2026-0620).
+    Browser sessions use 256-bit opaque Phantom cookies (~135 B) to never overflow the 4 KB RFC 6265 cap.
+  contact:
+    name: Salus IAM Auth Maintainers
+  license:
+    name: Apache-2.0
+    identifier: Apache-2.0
+
+servers:
+  - url: https://localhost:8460
+    description: Salus IAM Auth Control Plane & OIDC/SCIM Server (TLS 1.3 X25519MLKEM768)
+  - url: https://127.0.0.1:8460
+    description: Local Development Loopback (TLS 1.3 X25519MLKEM768)
+
+tags:
+  - name: Observability
+    description: Non-anemic Build-to-Manage liveness and readiness probes with NIST KAT status.
+  - name: PQC
+    description: NIST FIPS 203/204/205 posture, composite JWKS, and CycloneDX 1.6 CBOM.
+  - name: Tenants
+    description: Bootstrap, multi-tenant onboarding, OAuth/S2S client apps, and PQC key rotation.
+  - name: BotDefense
+    description: Hexagonal 3-Tier server-side anti-bot challenge and O(1) cryptographic attestation verification.
+  - name: Discovery
+    description: Per-tenant OpenID Connect Discovery, standard EdDSA JWKS, and PQC Composite JWKS.
+  - name: AuthN
+    description: Primary IdP headless registration, login, Phantom sessions, and FIDO2/WebAuthn Passkeys.
+  - name: OAuth21
+    description: OAuth 2.1 PAR, Authorize, Token (PKCE S256, Refresh Rotation, RFC 8693 PQC Token Exchange), Introspect & Revoke.
+  - name: Federation
+    description: Upstream OIDC/LDAPS Identity Providers (Anti-Auto-Merge) and SCIM 2.0 Atomic Provisioning/Offboarding.
+  - name: AuthZ
+    description: Hybrid RBAC O(1) + Zanzibar ReBAC Bounded-BFS + ABAC Caveats with Zookie causal consistency.
+  - name: Audit
+    description: Tamper-evident SHA3-256 hash-chained audit ledger and FIPS 205 SLH-DSA WORM anchors.
+
+paths:
+  /health:
+    get:
+      operationId: getHealth
+      tags: [Observability]
+      summary: Liveness probe with fail-closed NIST KAT verification state
+      security: []
+      responses:
+        "200":
+          description: Process alive and NIST FIPS 203/204/205 KATs verified.
+          headers:
+            X-Correlation-Id:
+              $ref: "#/components/headers/CorrelationId"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+
+  /ready:
+    get:
+      operationId: getReady
+      tags: [Observability]
+      summary: Non-anemic readiness probe verifying PG16, Vault KV v2, Outbox lag, and PQC KATs
+      security: []
+      responses:
+        "200":
+          description: All critical dependencies ready.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReadyResponse"
+        "503":
+          description: One or more dependencies degraded.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReadyResponse"
+
+  /api/v1/pqc/posture:
+    get:
+      operationId: getPqcPosture
+      tags: [PQC]
+      summary: Active Post-Quantum Cryptography posture and classical dalek 3.0.0 compliance metadata
+      security:
+        - PhantomSessionCookie: []
+        - HybridPqcBearer: []
+        - OidcEdDsaBearer: []
+      responses:
+        "200":
+          description: Active PQC suites and key status.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PqcPostureResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/v1/pqc/cbom:
+    get:
+      operationId: getPqcCbom
+      tags: [PQC]
+      summary: Export CycloneDX 1.6 Cryptographic Bill of Materials (CBOM)
+      security:
+        - HybridPqcBearer: []
+        - OidcEdDsaBearer: []
+      responses:
+        "200":
+          description: CycloneDX 1.6 CBOM JSON document.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CbomDocument"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/v1/bootstrap:
+    post:
+      operationId: bootstrapRootTenant
+      tags: [Tenants]
+      summary: Idempotent Day-0 bootstrap of root organization, master tenant, and initial Argon2id admin
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BootstrapRequest"
+      responses:
+        "201":
+          description: Root tenant and admin created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BootstrapResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /api/v1/tenants:
+    get:
+      operationId: listTenants
+      tags: [Tenants]
+      summary: List isolated tenants with pagination
+      security:
+        - HybridPqcBearer: []
+        - OidcEdDsaBearer: []
+      parameters:
+        - $ref: "#/components/parameters/PageQuery"
+        - $ref: "#/components/parameters/LimitQuery"
+      responses:
+        "200":
+          description: Paginated tenant list.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TenantListResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      operationId: createTenant
+      tags: [Tenants]
+      summary: Provision new multi-tenant realm with sealed Ed25519 + ML-DSA-65 signing keys
+      security:
+        - HybridPqcBearer: []
+        - OidcEdDsaBearer: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateTenantRequest"
+      responses:
+        "201":
+          description: Tenant provisioned.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TenantSummary"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /api/v1/tenants/{tenant_id}/apps:
+    parameters:
+      - $ref: "#/components/parameters/TenantIdPath"
+    get:
+      operationId: listClientApps
+      tags: [Tenants]
+      summary: List registered OIDC / OAuth 2.1 / S2S client applications for a tenant
+      security:
+        - HybridPqcBearer: []
+        - OidcEdDsaBearer: []
+      parameters:
+        - $ref: "#/components/parameters/PageQuery"
+        - $ref: "#/components/parameters/LimitQuery"
+      responses:
+        "200":
+          description: Paginated client apps.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClientAppListResponse"
+    post:
+      operationId: createClientApp
+      tags: [Tenants]
+      summary: Register a new OIDC / OAuth 2.1 / S2S client application
+      security:
+        - HybridPqcBearer: []
+        - OidcEdDsaBearer: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateClientAppRequest"
+      responses:
+        "201":
+          description: Client application registered.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreateClientAppResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+
+  /api/v1/tenants/{tenant_id}/keys:rotate:
+    parameters:
+      - $ref: "#/components/parameters/TenantIdPath"
+    post:
+      operationId: rotateTenantKeys
+      tags: [Tenants]
+      summary: Zero-downtime rotation of tenant Ed25519 and ML-DSA-65 signing keypairs
+      security:
+        - HybridPqcBearer: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+      responses:
+        "200":
+          description: Key rotation completed; retiring keys remain verifiable during grace window.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/KeyRotationResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/v1/defense/challenge:
+    post:
+      operationId: issueBotDefenseChallenge
+      tags: [BotDefense]
+      summary: Issue WCAG 2.1 AA non-visual Tier 0/1 defensive challenge (zero PoW brute-force, zero PG16 lock)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DefenseChallengeRequest"
+      responses:
+        "200":
+          description: Non-visual cryptographic challenge issued.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DefenseChallengeResponse"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /api/v1/defense/verify:
+    post:
+      operationId: verifyBotDefenseProof
+      tags: [BotDefense]
+      summary: Verify O(1) cryptographic attestation / Passkey / Privacy Pass / optional Tier 2 proof
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DefenseVerifyRequest"
+      responses:
+        "200":
+          description: Single-use X-Bot-Attestation token issued.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DefenseVerifyResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /t/{tenant_slug}/.well-known/openid-configuration:
+    parameters:
+      - $ref: "#/components/parameters/TenantSlugPath"
+    get:
+      operationId: getOidcDiscovery
+      tags: [Discovery]
+      summary: Standard OpenID Connect Discovery 1.0 & OAuth 2.1 metadata for a tenant
+      security: []
+      responses:
+        "200":
+          description: OIDC Discovery JSON document.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OidcDiscoveryDocument"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /t/{tenant_slug}/.well-known/jwks.json:
+    parameters:
+      - $ref: "#/components/parameters/TenantSlugPath"
+    get:
+      operationId: getStandardJwks
+      tags: [Discovery]
+      summary: Standard RFC 7517 EdDSA (OKP Ed25519) JWKS for 3-part OIDC JWT verification
+      security: []
+      responses:
+        "200":
+          description: Standard JWKS document.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StandardJwksResponse"
+
+  /t/{tenant_slug}/.well-known/pqc-jwks.json:
+    parameters:
+      - $ref: "#/components/parameters/TenantSlugPath"
+    get:
+      operationId: getPqcCompositeJwks
+      tags: [Discovery]
+      summary: Composite NIST PQC JWKS (Ed25519 + ML-DSA-65 + SLH-DSA WORM Anchor)
+      security: []
+      responses:
+        "200":
+          description: PQC Composite JWKS document consumed by iam-pqc-sdk.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PqcJwksResponse"
+
+  /t/{tenant_slug}/authn/register:
+    parameters:
+      - $ref: "#/components/parameters/TenantSlugPath"
+      - $ref: "#/components/parameters/BotAttestationHeader"
+    post:
+      operationId: registerLocalPrincipal
+      tags: [AuthN]
+      summary: Self-service or invited local registration protected by BotDefensePort & Argon2id bulkhead
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterPrincipalRequest"
+      responses:
+        "201":
+          description: Principal registered.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PrincipalSummary"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /t/{tenant_slug}/authn/login:
+    parameters:
+      - $ref: "#/components/parameters/TenantSlugPath"
+      - $ref: "#/components/parameters/BotAttestationHeader"
+    post:
+      operationId: loginLocalPrincipal
+      tags: [AuthN]
+      summary: Authenticate principal and issue 256-bit Phantom Session Cookie (~135 B)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: Authenticated; opaque 256-bit Phantom session set in HttpOnly/Secure/SameSite=Strict cookie.
+          headers:
+            Set-Cookie:
+              description: "sovereign_iam_sid=<43-char-b64u>; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=28800"
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoginResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "423":
+          $ref: "#/components/responses/Locked"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /t/{tenant_slug}/authn/logout:
+    parameters:
+      - $ref: "#/components/parameters/TenantSlugPath"
+    post:
+      operationId: logoutSession
+      tags: [AuthN]
+      summary: Revoke active Phantom session and clear cookie
+      security:
+        - PhantomSessionCookie: []
+        - OidcEdDsaBearer: []
+        - HybridPqcBearer: []
+      responses:
+        "204":
+          description: Session revoked and cookie cleared.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /t/{tenant_slug}/authn/me:
+    parameters:
+      - $ref: "#/components/parameters/TenantSlugPath"
+    get:
+      operationId: getCurrentPrincipal
+      tags: [AuthN]
+      summary: Inspect current authenticated principal, AMR claims, and PQC session transport
+      security:
+        - PhantomSessionCookie: []
+        - OidcEdDsaBearer: []
+        - HybridPqcBearer: []
+      responses:
+        "200":
+          description: Authenticated principal profile.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MeResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /t/{tenant_slug}/authn/passkeys/register/begin:
+    parameters:
+      - $ref: "#/components/parameters/TenantSlugPath"
+    post:
+      operationId: beginPasskeyRegistration
+      tags: [AuthN]
+      summary: Start WebAuthn FIDO2 Passkey registration ceremony
+      security:
+        - PhantomSessionCookie: []
+        - OidcEdDsaBearer: []
+      responses:
+        "200":
+          description: WebAuthn PublicKeyCredentialCreationOptions payload.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PasskeyChallengeResponse"
+
+  /t/{tenant_slug}/authn/passkeys/register/finish:
+    parameters:
+      - $ref: "#/components/parameters/TenantSlugPath"
+    post:
+      operationId: finishPasskeyRegistration
+      tags: [AuthN]
+      summary: Complete WebAuthn Passkey registration and persist COSE public key
+      security:
+        - PhantomSessionCookie: []
+        - OidcEdDsaBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PasskeyFinishRequest"
+      responses:
+        "201":
+          description: Passkey registered.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PasskeySummary"
+
+  /t/{tenant_slug}/authn/passkeys/authenticate/begin:
+    parameters:
+      - $ref: "#/components/parameters/TenantSlugPath"
+    post:
+      operationId: beginPasskeyAuthentication
+      tags: [AuthN]
+      summary: Start discoverable WebAuthn Passkey login / step-up ceremony
+      security: []
+      responses:
+        "200":
+          description: WebAuthn PublicKeyCredentialRequestOptions payload.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PasskeyChallengeResponse"
+
+  /t/{tenant_slug}/authn/passkeys/authenticate/finish:
+    parameters:
+      - $ref: "#/components/parameters/TenantSlugPath"
+    post:
+      operationId: finishPasskeyAuthentication
+      tags: [AuthN]
+      summary: Verify WebAuthn assertion, enforce sign_count anti-cloning, and issue Phantom session
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PasskeyFinishRequest"
+      responses:
+        "200":
+          description: Passkey authenticated (`amr = ["passkey", "hwk"]`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoginResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /t/{tenant_slug}/oauth2/par:
+    parameters:
+      - $ref: "#/components/parameters/TenantSlugPath"
+    post:
+      operationId: pushedAuthorizationRequest
+      tags: [OAuth21]
+      summary: RFC 9126 Pushed Authorization Request enforcing PKCE S256
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ParRequest"
+      responses:
+        "201":
+          description: PAR stored; returns single-use request_uri (TTL 60s).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ParResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+
+  /t/{tenant_slug}/oauth2/authorize:
+    parameters:
+      - $ref: "#/components/parameters/TenantSlugPath"
+    get:
+      operationId: authorizeOidc
+      tags: [OAuth21]
+      summary: Issue OAuth 2.1 authorization_code bound to PKCE S256 challenge
+      security:
+        - PhantomSessionCookie: []
+      parameters:
+        - name: client_id
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: request_uri
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: redirect_uri
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uri
+        - name: response_type
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [code]
+        - name: scope
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: state
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: code_challenge
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: code_challenge_method
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [S256]
+      responses:
+        "302":
+          description: Redirects to validated redirect_uri with single-use `code` and `state`.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /t/{tenant_slug}/oauth2/token:
+    parameters:
+      - $ref: "#/components/parameters/TenantSlugPath"
+    post:
+      operationId: exchangeOAuthToken
+      tags: [OAuth21]
+      summary: >-
+        OAuth 2.1 Token Endpoint (Authorization Code + PKCE S256 -> 3-part EdDSA JWT,
+        Refresh Rotation with reuse family kill, Client Credentials, and RFC 8693 Token Exchange ->
+        4-part Composite Ed25519 + ML-DSA-65 Token)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TokenRequest"
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: "#/components/schemas/TokenRequest"
+      responses:
+        "200":
+          description: Issued token set (classical 3-part EdDSA or 4-part Composite Ed25519+ML-DSA-65).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TokenResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /t/{tenant_slug}/oauth2/introspect:
+    parameters:
+      - $ref: "#/components/parameters/TenantSlugPath"
+    post:
+      operationId: introspectToken
+      tags: [OAuth21]
+      summary: RFC 7662 Token Introspection supporting Phantom, EdDSA, and Hybrid PQC tokens
+      security:
+        - HybridPqcBearer: []
+        - OidcEdDsaBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/IntrospectRequest"
+      responses:
+        "200":
+          description: Token introspection result.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IntrospectResponse"
+
+  /t/{tenant_slug}/oauth2/revoke:
+    parameters:
+      - $ref: "#/components/parameters/TenantSlugPath"
+    post:
+      operationId: revokeToken
+      tags: [OAuth21]
+      summary: RFC 7009 Token Revocation (Phantom session, Refresh family, or Hybrid PQC JTI)
+      security:
+        - HybridPqcBearer: []
+        - OidcEdDsaBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RevokeTokenRequest"
+      responses:
+        "200":
+          description: Token revoked idempotently.
+
+  /api/v1/tenants/{tenant_id}/idps:
+    parameters:
+      - $ref: "#/components/parameters/TenantIdPath"
+    get:
+      operationId: listUpstreamIdps
+      tags: [Federation]
+      summary: List upstream OIDC / LDAPS Identity Providers for a tenant
+      security:
+        - HybridPqcBearer: []
+        - OidcEdDsaBearer: []
+      parameters:
+        - $ref: "#/components/parameters/PageQuery"
+        - $ref: "#/components/parameters/LimitQuery"
+      responses:
+        "200":
+          description: Upstream IdP list.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpstreamIdpListResponse"
+    post:
+      operationId: createUpstreamIdp
+      tags: [Federation]
+      summary: Configure upstream Entra ID, AD LDAPS :636, GitHub, Google (hd), or Generic OIDC IdP (anti-auto-merge)
+      security:
+        - HybridPqcBearer: []
+        - OidcEdDsaBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateUpstreamIdpRequest"
+      responses:
+        "201":
+          description: Upstream IdP created with Vault-referenced credentials.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UpstreamIdpSummary"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+
+  /t/{tenant_slug}/federation/{idp_id}/exchange:
+    parameters:
+      - $ref: "#/components/parameters/TenantSlugPath"
+      - name: idp_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - $ref: "#/components/parameters/BotAttestationHeader"
+    post:
+      operationId: exchangeFederatedAssertion
+      tags: [Federation]
+      summary: Exchange upstream OIDC PKCE code or AD LDAPS credentials without holding PG16 connections on external I/O
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FederatedExchangeRequest"
+      responses:
+        "200":
+          description: Federated subject resolved by immutable key and Phantom session issued.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoginResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /t/{tenant_slug}/scim/v2/Users:
+    parameters:
+      - $ref: "#/components/parameters/TenantSlugPath"
+    get:
+      operationId: scimListUsers
+      tags: [Federation]
+      summary: SCIM 2.0 RFC 7644 list/filter provisioned users
+      security:
+        - ScimBearer: []
+      responses:
+        "200":
+          description: SCIM ListResponse.
+          content:
+            application/scim+json:
+              schema:
+                $ref: "#/components/schemas/ScimListResponse"
+    post:
+      operationId: scimCreateUser
+      tags: [Federation]
+      summary: SCIM 2.0 provision user linked by immutable externalId
+      security:
+        - ScimBearer: []
+      requestBody:
+        required: true
+        content:
+          application/scim+json:
+            schema:
+              $ref: "#/components/schemas/ScimUserResource"
+      responses:
+        "201":
+          description: SCIM user created.
+          content:
+            application/scim+json:
+              schema:
+                $ref: "#/components/schemas/ScimUserResource"
+
+  /t/{tenant_slug}/scim/v2/Users/{user_id}:
+    parameters:
+      - $ref: "#/components/parameters/TenantSlugPath"
+      - name: user_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    patch:
+      operationId: scimPatchUser
+      tags: [Federation]
+      summary: SCIM 2.0 patch user (active=false triggers atomic session/token/tuple offboarding + Outbox event)
+      security:
+        - ScimBearer: []
+      requestBody:
+        required: true
+        content:
+          application/scim+json:
+            schema:
+              $ref: "#/components/schemas/ScimPatchRequest"
+      responses:
+        "200":
+          description: User updated and, if deactivated, atomically offboarded.
+          content:
+            application/scim+json:
+              schema:
+                $ref: "#/components/schemas/ScimUserResource"
+    delete:
+      operationId: scimDeleteUser
+      tags: [Federation]
+      summary: SCIM 2.0 deprovision user with atomic revocation
+      security:
+        - ScimBearer: []
+      responses:
+        "204":
+          description: User deprovisioned and all sessions/tokens revoked.
+
+  /api/v1/tenants/{tenant_id}/authz/schema:
+    parameters:
+      - $ref: "#/components/parameters/TenantIdPath"
+    put:
+      operationId: publishAuthzSchema
+      tags: [AuthZ]
+      summary: Validate DAG cycle-freedom and publish tenant RBAC + ReBAC Zanzibar + ABAC schema
+      security:
+        - HybridPqcBearer: []
+        - OidcEdDsaBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PublishAuthzSchemaRequest"
+      responses:
+        "200":
+          description: Schema compiled and activated.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublishAuthzSchemaResponse"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+
+  /api/v1/tenants/{tenant_id}/authz/tuples:write:
+    parameters:
+      - $ref: "#/components/parameters/TenantIdPath"
+    post:
+      operationId: writeAuthzTuples
+      tags: [AuthZ]
+      summary: Atomically write/delete relationship tuples and advance monotonic Zookie
+      security:
+        - HybridPqcBearer: []
+        - OidcEdDsaBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WriteTuplesRequest"
+      responses:
+        "200":
+          description: Tuples committed; new Zookie returned.
+          headers:
+            X-Authz-Zookie:
+              $ref: "#/components/headers/AuthzZookie"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WriteTuplesResponse"
+
+  /api/v1/tenants/{tenant_id}/authz/check:
+    parameters:
+      - $ref: "#/components/parameters/TenantIdPath"
+    post:
+      operationId: checkPermission
+      tags: [AuthZ]
+      summary: Hybrid O(1) RBAC + Bounded-BFS Zanzibar ReBAC + ABAC Caveat check (< 2 ms p95)
+      security:
+        - HybridPqcBearer: []
+        - OidcEdDsaBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AuthzCheckRequest"
+      responses:
+        "200":
+          description: Permission evaluation verdict.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthzCheckResponse"
+
+  /api/v1/tenants/{tenant_id}/authz/batch-check:
+    parameters:
+      - $ref: "#/components/parameters/TenantIdPath"
+    post:
+      operationId: batchCheckPermissions
+      tags: [AuthZ]
+      summary: Evaluate up to 64 authorization checks in a single request sharing memoized graph state
+      security:
+        - HybridPqcBearer: []
+        - OidcEdDsaBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AuthzBatchCheckRequest"
+      responses:
+        "200":
+          description: Vector of verdicts ordered identically to checks.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthzBatchCheckResponse"
+
+  /api/v1/tenants/{tenant_id}/authz/expand:
+    parameters:
+      - $ref: "#/components/parameters/TenantIdPath"
+    post:
+      operationId: expandPermissionTree
+      tags: [AuthZ]
+      summary: Expand effective userset tree for auditing and policy debugging
+      security:
+        - HybridPqcBearer: []
+        - OidcEdDsaBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AuthzExpandRequest"
+      responses:
+        "200":
+          description: Expanded userset tree at evaluated Zookie.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthzExpandResponse"
+
+  /api/v1/tenants/{tenant_id}/authz/list-objects:
+    parameters:
+      - $ref: "#/components/parameters/TenantIdPath"
+    post:
+      operationId: listAuthorizedObjects
+      tags: [AuthZ]
+      summary: List object identifiers of a given type accessible to a subject under a relation
+      security:
+        - HybridPqcBearer: []
+        - OidcEdDsaBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AuthzListObjectsRequest"
+      responses:
+        "200":
+          description: Authorized object IDs.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthzListObjectsResponse"
+
+  /api/v1/tenants/{tenant_id}/audit/anchors:
+    parameters:
+      - $ref: "#/components/parameters/TenantIdPath"
+    get:
+      operationId: listWormAuditAnchors
+      tags: [Audit]
+      summary: List SHA3-256 Merkle batches anchored with Ed25519 + ML-DSA-65 and NIST FIPS 205 SLH-DSA
+      security:
+        - HybridPqcBearer: []
+      parameters:
+        - $ref: "#/components/parameters/PageQuery"
+        - $ref: "#/components/parameters/LimitQuery"
+      responses:
+        "200":
+          description: Paginated SLH-DSA WORM audit receipts.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WormAnchorListResponse"
+
+components:
+  securitySchemes:
+    PhantomSessionCookie:
+      type: apiKey
+      in: cookie
+      name: sovereign_iam_sid
+      description: 256-bit CSPRNG opaque Phantom session token (~135 B cookie, HttpOnly; Secure; SameSite=Strict).
+    OidcEdDsaBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT-EdDSA
+      description: Standard 3-part RFC 7519 EdDSA JWT verified via /.well-known/jwks.json.
+    HybridPqcBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: SovereignHybridPQC
+      description: 4-part Composite Ed25519 + ML-DSA-65 token verified via /.well-known/pqc-jwks.json and iam-pqc-sdk.
+    ScimBearer:
+      type: http
+      scheme: bearer
+      description: Scoped SCIM 2.0 provisioning bearer token hashed & sealed via Vault KV v2.
+
+  headers:
+    CorrelationId:
+      description: Distributed correlation UUID propagated across logs and Outbox events.
+      schema:
+        type: string
+        format: uuid
+    AuthzZookie:
+      description: Monotonic uint64 consistency token formatted as decimal string.
+      schema:
+        type: string
+        pattern: "^[0-9]{1,20}$"
+
+  parameters:
+    TenantIdPath:
+      name: tenant_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    TenantSlugPath:
+      name: tenant_slug
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: "^[a-z0-9][a-z0-9-]{1,62}$"
+    PageQuery:
+      name: page
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    LimitQuery:
+      name: limit
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+    IdempotencyKeyHeader:
+      name: Idempotency-Key
+      in: header
+      required: false
+      schema:
+        type: string
+        format: uuid
+    BotAttestationHeader:
+      name: X-Bot-Attestation
+      in: header
+      required: false
+      description: Single-use O(1) attestation token issued by /api/v1/defense/verify when Tier 0/1/2 gate triggers.
+      schema:
+        type: string
+
+  responses:
+    BadRequest:
+      description: Input validation error.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+    Unauthorized:
+      description: Missing, expired, revoked, or cryptographically invalid credential.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+    Forbidden:
+      description: Insufficient permissions or BotDefensePort attestation required.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+    NotFound:
+      description: Resource not found.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+    Conflict:
+      description: Resource conflict or single-use nonce/token replay detected.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+    Unprocessable:
+      description: Domain invariant violated (e.g., auto_merge_by_email, cyclic AuthZ schema, non-S256 PKCE).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+    Locked:
+      description: Principal account locked or offboarded via SCIM 2.0.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+    RateLimited:
+      description: BotDefensePort Tier 0 rate limit or Argon2id bulkhead queue cap exceeded.
+      headers:
+        Retry-After:
+          schema:
+            type: integer
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+    ServiceUnavailable:
+      description: Service or critical dependency unavailable.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+
+  schemas:
+    ApiError:
+      type: object
+      additionalProperties: false
+      required: [error, message, correlation_id]
+      properties:
+        error:
+          type: string
+          examples: ["VALIDATION_ERROR", "UNAUTHORIZED", "BOT_ATTESTATION_REQUIRED", "AUTHZ_SCHEMA_CYCLE"]
+        message:
+          type: string
+        correlation_id:
+          type: string
+          format: uuid
+        fields:
+          type: object
+          additionalProperties:
+            type: string
+
+    HealthResponse:
+      type: object
+      additionalProperties: false
+      required: [status, service, version, pqc_kat_verified, active_suites]
+      properties:
+        status:
+          type: string
+          enum: [ok]
+        service:
+          type: string
+          examples: ["sovereign-iam"]
+        version:
+          type: string
+        pqc_kat_verified:
+          type: boolean
+        active_suites:
+          type: array
+          items:
+            type: string
+
+    ReadyResponse:
+      type: object
+      additionalProperties: false
+      required: [ready, pqc_kat_verified, postgres_ok, vault_ok, outbox_lag_events]
+      properties:
+        ready:
+          type: boolean
+        pqc_kat_verified:
+          type: boolean
+        postgres_ok:
+          type: boolean
+        vault_ok:
+          type: boolean
+        outbox_lag_events:
+          type: integer
+          minimum: 0
+
+    PqcPostureResponse:
+      type: object
+      additionalProperties: false
+      required: [tls_group, kem_suite, hybrid_sig_suite, worm_anchor_suite, dalek_version, pqc_kat_verified]
+      properties:
+        tls_group:
+          type: string
+          examples: ["X25519MLKEM768"]
+        kem_suite:
+          type: string
+          examples: ["X25519+ML-KEM-768"]
+        hybrid_sig_suite:
+          type: string
+          examples: ["Ed25519+ML-DSA-65"]
+        worm_anchor_suite:
+          type: string
+          examples: ["SLH-DSA-SHAKE-128f"]
+        dalek_version:
+          type: string
+          examples: ["3.0.0"]
+        pqc_kat_verified:
+          type: boolean
+
+    CbomDocument:
+      type: object
+      required: [bomFormat, specVersion, version, components]
+      properties:
+        bomFormat:
+          type: string
+          enum: [CycloneDX]
+        specVersion:
+          type: string
+          enum: ["1.6"]
+        version:
+          type: integer
+        components:
+          type: array
+          items:
+            type: object
+
+    BootstrapRequest:
+      type: object
+      additionalProperties: false
+      required: [org_name, tenant_slug, admin_email, admin_password, admin_display_name]
+      properties:
+        org_name:
+          type: string
+          minLength: 2
+          maxLength: 120
+        tenant_slug:
+          type: string
+          pattern: "^[a-z0-9][a-z0-9-]{1,62}$"
+        admin_email:
+          type: string
+          format: email
+        admin_password:
+          type: string
+          minLength: 12
+          maxLength: 128
+        admin_display_name:
+          type: string
+          minLength: 2
+          maxLength: 120
+
+    BootstrapResponse:
+      type: object
+      additionalProperties: false
+      required: [tenant_id, tenant_slug, admin_principal_id, active_key_id, created_at]
+      properties:
+        tenant_id:
+          type: string
+          format: uuid
+        tenant_slug:
+          type: string
+        admin_principal_id:
+          type: string
+          format: uuid
+        active_key_id:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+
+    CreateTenantRequest:
+      type: object
+      additionalProperties: false
+      required: [slug, display_name, bot_defense_mode]
+      properties:
+        slug:
+          type: string
+          pattern: "^[a-z0-9][a-z0-9-]{1,62}$"
+        display_name:
+          type: string
+          minLength: 2
+          maxLength: 120
+        allow_self_registration:
+          type: boolean
+          default: false
+        session_ttl_seconds:
+          type: integer
+          minimum: 300
+          maximum: 86400
+          default: 28800
+        bot_defense_mode:
+          type: string
+          enum: [sovereign_lan_offline, adaptive_wan_tier2_fallback, strict_wan_fail_closed]
+
+    TenantSummary:
+      type: object
+      additionalProperties: false
+      required: [id, slug, display_name, bot_defense_mode, active_key_id, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        slug:
+          type: string
+        display_name:
+          type: string
+        bot_defense_mode:
+          type: string
+        active_key_id:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+
+    TenantListResponse:
+      type: object
+      additionalProperties: false
+      required: [data, total, page, limit]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/TenantSummary"
+        total:
+          type: integer
+        page:
+          type: integer
+        limit:
+          type: integer
+
+    CreateClientAppRequest:
+      type: object
+      additionalProperties: false
+      required: [name, app_kind, allowed_grant_types, allowed_scopes]
+      properties:
+        name:
+          type: string
+          minLength: 2
+          maxLength: 80
+        app_kind:
+          type: string
+          enum: [public_spa_mobile, confidential_web, s2s_pqc_service]
+        redirect_uris:
+          type: array
+          items:
+            type: string
+            format: uri
+        allowed_grant_types:
+          type: array
+          items:
+            type: string
+            enum:
+              - authorization_code
+              - refresh_token
+              - client_credentials
+              - "urn:ietf:params:oauth:grant-type:token-exchange"
+        allowed_scopes:
+          type: array
+          items:
+            type: string
+
+    CreateClientAppResponse:
+      type: object
+      additionalProperties: false
+      required: [id, tenant_id, client_id, app_kind, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        tenant_id:
+          type: string
+          format: uuid
+        client_id:
+          type: string
+        client_secret_once:
+          type: string
+          description: Returned only once at creation for confidential clients; stored hashed/sealed.
+        app_kind:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+
+    ClientAppListResponse:
+      type: object
+      additionalProperties: false
+      required: [data, total, page, limit]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/CreateClientAppResponse"
+        total:
+          type: integer
+        page:
+          type: integer
+        limit:
+          type: integer
+
+    KeyRotationResponse:
+      type: object
+      additionalProperties: false
+      required: [tenant_id, new_active_key_id, retiring_key_id, rotated_at]
+      properties:
+        tenant_id:
+          type: string
+          format: uuid
+        new_active_key_id:
+          type: string
+        retiring_key_id:
+          type: string
+        rotated_at:
+          type: string
+          format: date-time
+
+    DefenseChallengeRequest:
+      type: object
+      additionalProperties: false
+      required: [tenant_slug, action, client_capabilities]
+      properties:
+        tenant_slug:
+          type: string
+        action:
+          type: string
+          enum: [authn_login, authn_register, federation_exchange, password_recovery]
+        client_capabilities:
+          type: array
+          items:
+            type: string
+            enum: [hmac_nonce_v1, pqc_device_attest_v1, webauthn_passkey_v1, privacy_pass_v1, external_tier2_v1]
+
+    DefenseChallengeResponse:
+      type: object
+      additionalProperties: false
+      required: [challenge_id, required_tier, nonce_b64u, hmac_tag_b64u, accessible_instructions, expires_at]
+      properties:
+        challenge_id:
+          type: string
+          format: uuid
+        required_tier:
+          type: string
+          enum: [tier0_nonce, tier1_offline_attest, tier2_external_opt]
+        nonce_b64u:
+          type: string
+        hmac_tag_b64u:
+          type: string
+        accessible_instructions:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+
+    DefenseVerifyRequest:
+      type: object
+      additionalProperties: false
+      required: [challenge_id, tenant_slug, action, proof]
+      properties:
+        challenge_id:
+          type: string
+          format: uuid
+        tenant_slug:
+          type: string
+        action:
+          type: string
+        proof:
+          type: object
+          required: [kind, nonce_b64u]
+          properties:
+            kind:
+              type: string
+              enum: [hmac_nonce_v1, pqc_device_attest_v1, webauthn_passkey_v1, privacy_pass_v1, external_tier2_v1]
+            nonce_b64u:
+              type: string
+            hmac_tag_b64u:
+              type: string
+            device_ed25519_pub_b64u:
+              type: string
+            device_mldsa65_pub_b64u:
+              type: string
+            ed25519_sig_b64u:
+              type: string
+            mldsa65_sig_b64u:
+              type: string
+            privacy_pass_token_b64u:
+              type: string
+            external_verifier_token:
+              type: string
+
+    DefenseVerifyResponse:
+      type: object
+      additionalProperties: false
+      required: [attestation_token, verified_tier, single_use, expires_at]
+      properties:
+        attestation_token:
+          type: string
+        verified_tier:
+          type: string
+        single_use:
+          type: boolean
+        expires_at:
+          type: string
+          format: date-time
+
+    OidcDiscoveryDocument:
+      type: object
+      required:
+        - issuer
+        - authorization_endpoint
+        - token_endpoint
+        - pushed_authorization_request_endpoint
+        - jwks_uri
+        - pqc_jwks_uri
+        - code_challenge_methods_supported
+        - id_token_signing_alg_values_supported
+      properties:
+        issuer:
+          type: string
+          format: uri
+        authorization_endpoint:
+          type: string
+          format: uri
+        token_endpoint:
+          type: string
+          format: uri
+        pushed_authorization_request_endpoint:
+          type: string
+          format: uri
+        introspection_endpoint:
+          type: string
+          format: uri
+        revocation_endpoint:
+          type: string
+          format: uri
+        jwks_uri:
+          type: string
+          format: uri
+        pqc_jwks_uri:
+          type: string
+          format: uri
+        code_challenge_methods_supported:
+          type: array
+          items:
+            type: string
+            enum: [S256]
+        id_token_signing_alg_values_supported:
+          type: array
+          items:
+            type: string
+            enum: [EdDSA]
+        token_exchange_pqc_suites_supported:
+          type: array
+          items:
+            type: string
+            enum: ["Ed25519+ML-DSA-65"]
+
+    StandardJwksResponse:
+      type: object
+      required: [keys]
+      properties:
+        keys:
+          type: array
+          items:
+            type: object
+            required: [kty, crv, alg, use, kid, x]
+            properties:
+              kty:
+                type: string
+                enum: [OKP]
+              crv:
+                type: string
+                enum: [Ed25519]
+              alg:
+                type: string
+                enum: [EdDSA]
+              use:
+                type: string
+                enum: [sig]
+              kid:
+                type: string
+              x:
+                type: string
+
+    PqcJwksResponse:
+      type: object
+      required: [keys]
+      properties:
+        keys:
+          type: array
+          items:
+            type: object
+            required: [kid, kty, alg, suite_id, status, ed25519_pub_b64u, mldsa65_pub_b64u, not_before, expires_at]
+            properties:
+              kid:
+                type: string
+              kty:
+                type: string
+                enum: [PQC-COMPOSITE]
+              alg:
+                type: string
+                enum: ["Ed25519+ML-DSA-65"]
+              suite_id:
+                type: string
+              status:
+                type: string
+                enum: [active, retiring, revoked]
+              ed25519_pub_b64u:
+                type: string
+              mldsa65_pub_b64u:
+                type: string
+              not_before:
+                type: string
+                format: date-time
+              expires_at:
+                type: string
+                format: date-time
+
+    RegisterPrincipalRequest:
+      type: object
+      additionalProperties: false
+      required: [email, password, display_name]
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          minLength: 12
+          maxLength: 128
+        display_name:
+          type: string
+          minLength: 2
+          maxLength: 120
+
+    PrincipalSummary:
+      type: object
+      additionalProperties: false
+      required: [principal_id, tenant_id, email, display_name, status, created_at]
+      properties:
+        principal_id:
+          type: string
+          format: uuid
+        tenant_id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        display_name:
+          type: string
+        status:
+          type: string
+          enum: [active, locked, offboarded]
+        created_at:
+          type: string
+          format: date-time
+
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          minLength: 1
+          maxLength: 128
+        totp_code:
+          type: string
+          pattern: "^[0-9]{6}$"
+
+    LoginResponse:
+      type: object
+      additionalProperties: false
+      required: [principal_id, tenant_id, email, display_name, amr, session]
+      properties:
+        principal_id:
+          type: string
+          format: uuid
+        tenant_id:
+          type: string
+          format: uuid
+        email:
+          type: string
+        display_name:
+          type: string
+        amr:
+          type: array
+          items:
+            type: string
+        session:
+          type: object
+          required: [session_id, issued_at, expires_at, transport_pqc_suite]
+          properties:
+            session_id:
+              type: string
+              format: uuid
+            issued_at:
+              type: string
+              format: date-time
+            expires_at:
+              type: string
+              format: date-time
+            transport_pqc_suite:
+              type: string
+              examples: ["X25519MLKEM768"]
+
+    MeResponse:
+      type: object
+      additionalProperties: false
+      required: [principal_id, tenant_id, email, display_name, amr, direct_roles, transport_pqc_suite]
+      properties:
+        principal_id:
+          type: string
+          format: uuid
+        tenant_id:
+          type: string
+          format: uuid
+        email:
+          type: string
+        display_name:
+          type: string
+        amr:
+          type: array
+          items:
+            type: string
+        direct_roles:
+          type: array
+          items:
+            type: string
+        transport_pqc_suite:
+          type: string
+
+    PasskeyChallengeResponse:
+      type: object
+      required: [ceremony_id, options, expires_at]
+      properties:
+        ceremony_id:
+          type: string
+          format: uuid
+        options:
+          type: object
+        expires_at:
+          type: string
+          format: date-time
+
+    PasskeyFinishRequest:
+      type: object
+      required: [ceremony_id, credential]
+      properties:
+        ceremony_id:
+          type: string
+          format: uuid
+        label:
+          type: string
+          maxLength: 80
+        credential:
+          type: object
+
+    PasskeySummary:
+      type: object
+      required: [credential_id_b64u, label, sign_count, created_at]
+      properties:
+        credential_id_b64u:
+          type: string
+        label:
+          type: string
+        sign_count:
+          type: integer
+        created_at:
+          type: string
+          format: date-time
+
+    ParRequest:
+      type: object
+      additionalProperties: false
+      required: [client_id, redirect_uri, response_type, scope, code_challenge, code_challenge_method]
+      properties:
+        client_id:
+          type: string
+        client_secret:
+          type: string
+        redirect_uri:
+          type: string
+          format: uri
+        response_type:
+          type: string
+          enum: [code]
+        scope:
+          type: string
+        state:
+          type: string
+        nonce:
+          type: string
+        code_challenge:
+          type: string
+          minLength: 43
+          maxLength: 128
+        code_challenge_method:
+          type: string
+          enum: [S256]
+
+    ParResponse:
+      type: object
+      additionalProperties: false
+      required: [request_uri, expires_in]
+      properties:
+        request_uri:
+          type: string
+        expires_in:
+          type: integer
+
+    TokenRequest:
+      type: object
+      required: [grant_type]
+      properties:
+        grant_type:
+          type: string
+          enum:
+            - authorization_code
+            - refresh_token
+            - client_credentials
+            - "urn:ietf:params:oauth:grant-type:token-exchange"
+        client_id:
+          type: string
+        client_secret:
+          type: string
+        code:
+          type: string
+        redirect_uri:
+          type: string
+          format: uri
+        code_verifier:
+          type: string
+        refresh_token:
+          type: string
+        subject_token:
+          type: string
+        subject_token_type:
+          type: string
+        actor_token:
+          type: string
+        requested_token_type:
+          type: string
+          enum:
+            - "urn:ietf:params:oauth:token-type:access_token"
+            - "urn:sovereign:params:oauth:token-type:pqc-hybrid-jwt"
+        audience:
+          type: string
+        scope:
+          type: string
+        ttl_seconds:
+          type: integer
+          minimum: 60
+          maximum: 900
+        delegation_id:
+          type: string
+          format: uuid
+        artifact_sha256:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+
+    TokenResponse:
+      type: object
+      required: [access_token, token_type, expires_in]
+      properties:
+        access_token:
+          type: string
+        id_token:
+          type: string
+        refresh_token:
+          type: string
+        issued_token_type:
+          type: string
+        token_type:
+          type: string
+          enum: [Bearer]
+        expires_in:
+          type: integer
+        scope:
+          type: string
+        jti:
+          type: string
+          format: uuid
+        suite_id:
+          type: string
+
+    IntrospectRequest:
+      type: object
+      additionalProperties: false
+      required: [token]
+      properties:
+        token:
+          type: string
+
+    IntrospectResponse:
+      type: object
+      required: [active]
+      properties:
+        active:
+          type: boolean
+        token_format:
+          type: string
+          enum: [phantom_opaque, oidc_eddsa, hybrid_pqc_mldsa65]
+        sub:
+          type: string
+          format: uuid
+        tenant_id:
+          type: string
+          format: uuid
+        scope:
+          type: string
+        exp:
+          type: integer
+        suite_id:
+          type: string
+
+    RevokeTokenRequest:
+      type: object
+      additionalProperties: false
+      required: [token]
+      properties:
+        token:
+          type: string
+        token_type_hint:
+          type: string
+          enum: [access_token, refresh_token, phantom_session]
+
+    CreateUpstreamIdpRequest:
+      type: object
+      required: [provider_kind, name, enabled, auto_merge_by_email, secret_vault_ref]
+      properties:
+        provider_kind:
+          type: string
+          enum: [entra_oidc_scim, ad_ldaps, github_oidc, google_oidc, generic_oidc]
+        name:
+          type: string
+          minLength: 2
+          maxLength: 80
+        enabled:
+          type: boolean
+        issuer_or_ldaps_url:
+          type: string
+        client_id_or_bind_dn:
+          type: string
+        base_dn:
+          type: string
+        hosted_domain:
+          type: string
+        allowed_github_orgs:
+          type: array
+          items:
+            type: string
+        immutable_subject_claim:
+          type: string
+          enum: [oid, objectGUID, id, sub]
+        auto_merge_by_email:
+          type: boolean
+          description: Must always be false; true is rejected with 422 AUTO_MERGE_FORBIDDEN.
+        secret_vault_ref:
+          type: string
+        scim_bearer_vault_ref:
+          type: string
+
+    UpstreamIdpSummary:
+      type: object
+      required: [id, tenant_id, provider_kind, name, enabled, immutable_subject_claim, auto_merge_by_email, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        tenant_id:
+          type: string
+          format: uuid
+        provider_kind:
+          type: string
+        name:
+          type: string
+        enabled:
+          type: boolean
+        immutable_subject_claim:
+          type: string
+        auto_merge_by_email:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+
+    UpstreamIdpListResponse:
+      type: object
+      required: [data, total, page, limit]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/UpstreamIdpSummary"
+        total:
+          type: integer
+        page:
+          type: integer
+        limit:
+          type: integer
+
+    FederatedExchangeRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        authorization_code:
+          type: string
+        code_verifier:
+          type: string
+        redirect_uri:
+          type: string
+          format: uri
+        ldap_username:
+          type: string
+        ldap_password:
+          type: string
+
+    ScimUserResource:
+      type: object
+      required: [schemas, userName, active]
+      properties:
+        schemas:
+          type: array
+          items:
+            type: string
+        id:
+          type: string
+          format: uuid
+        externalId:
+          type: string
+        userName:
+          type: string
+        displayName:
+          type: string
+        active:
+          type: boolean
+
+    ScimPatchRequest:
+      type: object
+      required: [schemas, Operations]
+      properties:
+        schemas:
+          type: array
+          items:
+            type: string
+        Operations:
+          type: array
+          items:
+            type: object
+            required: [op]
+            properties:
+              op:
+                type: string
+              path:
+                type: string
+              value: {}
+
+    ScimListResponse:
+      type: object
+      required: [schemas, totalResults, Resources]
+      properties:
+        schemas:
+          type: array
+          items:
+            type: string
+        totalResults:
+          type: integer
+        Resources:
+          type: array
+          items:
+            $ref: "#/components/schemas/ScimUserResource"
+
+    PublishAuthzSchemaRequest:
+      type: object
+      additionalProperties: false
+      required: [schema_dsl]
+      properties:
+        schema_dsl:
+          type: string
+          minLength: 10
+          maxLength: 65536
+
+    PublishAuthzSchemaResponse:
+      type: object
+      additionalProperties: false
+      required: [tenant_id, schema_version, namespaces_count, published_at]
+      properties:
+        tenant_id:
+          type: string
+          format: uuid
+        schema_version:
+          type: integer
+        namespaces_count:
+          type: integer
+        published_at:
+          type: string
+          format: date-time
+
+    CaveatAttachment:
+      type: object
+      additionalProperties: false
+      required: [name, params]
+      properties:
+        name:
+          type: string
+        params:
+          type: object
+
+    TupleDto:
+      type: object
+      additionalProperties: false
+      required: [object, relation, subject]
+      properties:
+        object:
+          type: string
+          examples: ["folder:eng-specs"]
+        relation:
+          type: string
+          examples: ["editor"]
+        subject:
+          type: string
+          examples: ["group:platform-team#member", "user:0193cf80-0001-7000-8000-000000000001"]
+        caveat:
+          $ref: "#/components/schemas/CaveatAttachment"
+
+    WriteTuplesRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        writes:
+          type: array
+          maxItems: 500
+          items:
+            $ref: "#/components/schemas/TupleDto"
+        deletes:
+          type: array
+          maxItems: 500
+          items:
+            $ref: "#/components/schemas/TupleDto"
+
+    WriteTuplesResponse:
+      type: object
+      additionalProperties: false
+      required: [zookie, written_count, deleted_count, committed_at]
+      properties:
+        zookie:
+          type: string
+          pattern: "^[0-9]{1,20}$"
+        written_count:
+          type: integer
+        deleted_count:
+          type: integer
+        committed_at:
+          type: string
+          format: date-time
+
+    ConsistencyRequirement:
+      type: object
+      additionalProperties: false
+      required: [mode]
+      properties:
+        mode:
+          type: string
+          enum: [minimize_latency, at_least_as_fresh, fully_consistent]
+        zookie:
+          type: string
+          pattern: "^[0-9]{1,20}$"
+
+    AuthzCheckRequest:
+      type: object
+      additionalProperties: false
+      required: [subject, relation, object]
+      properties:
+        subject:
+          type: string
+        relation:
+          type: string
+        object:
+          type: string
+        consistency:
+          $ref: "#/components/schemas/ConsistencyRequirement"
+        context:
+          type: object
+
+    AuthzCheckResponse:
+      type: object
+      additionalProperties: false
+      required: [allowed, evaluated_zookie, resolution_path, visited_hops, latency_micros]
+      properties:
+        allowed:
+          type: boolean
+        evaluated_zookie:
+          type: string
+        resolution_path:
+          type: string
+          enum: [rbac_fast_path, rebac_cache, rebac_graph, denied_max_depth, denied_caveat]
+        visited_hops:
+          type: integer
+        latency_micros:
+          type: integer
+
+    AuthzBatchCheckRequest:
+      type: object
+      additionalProperties: false
+      required: [checks]
+      properties:
+        consistency:
+          $ref: "#/components/schemas/ConsistencyRequirement"
+        checks:
+          type: array
+          minItems: 1
+          maxItems: 64
+          items:
+            $ref: "#/components/schemas/AuthzCheckRequest"
+
+    AuthzBatchCheckResponse:
+      type: object
+      additionalProperties: false
+      required: [results, evaluated_zookie]
+      properties:
+        evaluated_zookie:
+          type: string
+        results:
+          type: array
+          items:
+            $ref: "#/components/schemas/AuthzCheckResponse"
+
+    AuthzExpandRequest:
+      type: object
+      additionalProperties: false
+      required: [relation, object]
+      properties:
+        relation:
+          type: string
+        object:
+          type: string
+        consistency:
+          $ref: "#/components/schemas/ConsistencyRequirement"
+
+    AuthzExpandResponse:
+      type: object
+      additionalProperties: false
+      required: [evaluated_zookie, tree]
+      properties:
+        evaluated_zookie:
+          type: string
+        tree:
+          type: object
+
+    AuthzListObjectsRequest:
+      type: object
+      additionalProperties: false
+      required: [subject, relation, object_type]
+      properties:
+        subject:
+          type: string
+        relation:
+          type: string
+        object_type:
+          type: string
+        consistency:
+          $ref: "#/components/schemas/ConsistencyRequirement"
+        context:
+          type: object
+
+    AuthzListObjectsResponse:
+      type: object
+      additionalProperties: false
+      required: [object_ids, evaluated_zookie]
+      properties:
+        object_ids:
+          type: array
+          items:
+            type: string
+        evaluated_zookie:
+          type: string
+
+    WormAnchorSummary:
+      type: object
+      additionalProperties: false
+      required:
+        - anchor_id
+        - tenant_id
+        - first_seq
+        - last_seq
+        - merkle_root_sha3_256
+        - hybrid_sig_key_id
+        - slh_dsa_suite
+        - slh_dsa_sig_b64u
+        - anchored_at
+      properties:
+        anchor_id:
+          type: string
+          format: uuid
+        tenant_id:
+          type: string
+          format: uuid
+        first_seq:
+          type: integer
+        last_seq:
+          type: integer
+        merkle_root_sha3_256:
+          type: string
+        hybrid_sig_key_id:
+          type: string
+        slh_dsa_suite:
+          type: string
+        slh_dsa_sig_b64u:
+          type: string
+        anchored_at:
+          type: string
+          format: date-time
+
+    WormAnchorListResponse:
+      type: object
+      additionalProperties: false
+      required: [data, total, page, limit]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/WormAnchorSummary"
+        total:
+          type: integer
+        page:
+          type: integer
+        limit:
+          type: integer

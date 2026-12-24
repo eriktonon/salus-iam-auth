@@ -1,0 +1,23 @@
+[package]
+name = "kernel-http-guard"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+hex.workspace = true
+hickory-resolver.workspace = true
+hmac.workspace = true
+http.workspace = true
+ipnet.workspace = true
+kernel-pqc.workspace = true
+kernel-types.workspace = true
+reqwest.workspace = true
+sha2.workspace = true
+subtle.workspace = true
+thiserror.workspace = true
+url.workspace = true

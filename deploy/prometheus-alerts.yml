@@ -1,0 +1,235 @@
+# =============================================================================
+# Salus IAM Auth v1 — Build-to-Manage Prometheus Alerting Rules
+# Scrape Target: 127.0.0.1:8462/metrics
+# Architecture Invariants:
+#   - AD-02: Fail-closed NIST FIPS 203/204/205 PQC KAT verification
+#   - AD-03: Argon2id 8-slot bulkhead (<= 512 MiB) & PG16 connection pool caps
+#   - AD-06: OAuth 2.1 Refresh Token Rotation reuse family kill
+#   - AD-08: Zanzibar AuthZ Check p95 < 2.0 ms SLO
+#   - AD-09 / AD-10: Transactional Outbox lag & FIPS 205 SLH-DSA WORM anchors
+#   - Proactive TLS 1.3 X.509 certificate expiry guard (21d / 7d)
+# =============================================================================
+
+groups:
+  - name: sovereign_iam.pqc_and_tls_security
+    interval: 30s
+    rules:
+      - alert: SovereignIamPqcKatVerificationFailed
+        expr: iam_pqc_kat_verified < 1
+        for: 0m
+        labels:
+          severity: critical
+          service: sovereign-iam
+          category: cryptography-pqc
+          invariant: AD-02
+          owner: platform-sre
+        annotations:
+          summary: "CRITICAL [AD-02]: NIST FIPS 203/204/205 PQC KAT verification failed on {{ $labels.instance }}"
+          description: >-
+            Salus IAM Auth reported iam_pqc_kat_verified={{ $value }} (expected 1).
+            ML-KEM-768/1024, ML-DSA-65, or SLH-DSA-SHAKE-128f self-tests failed; instance
+            must remain isolated and fail-closed immediately.
+          runbook: >-
+            1) Isolate node traffic on :8460/:8461; 2) Verify binary SHA-256 digest against
+            signed CI release artifact; 3) Check HTTP KV Vault (HashiCorp Vault / OpenBao)
+            entropy/KEK health and redeploy verified release tag.
+
+      - alert: SovereignIamRefreshTokenReuseAttackDetected
+        expr: >-
+          increase(iam_refresh_token_reuse_detected_total[5m]) > 0
+          or increase(iam_security_events_total{event="REFRESH_TOKEN_REUSE_DETECTED"}[5m]) > 0
+        for: 0m
+        labels:
+          severity: critical
+          service: sovereign-iam
+          category: security-authn
+          invariant: AD-06
+          siem_forward: central-siem
+          owner: platform-security
+        annotations:
+          summary: "SECURITY [AD-06]: Consumed OAuth 2.1 Refresh Token replay detected ({{ $value }} events in 5m)"
+          description: >-
+            A previously rotated single-use Refresh Token was re-presented on {{ $labels.instance }}.
+            Salus IAM Auth automatically revoked the entire token family_id and associated
+            256-bit Phantom session, indicating potential token theft or MitM replay.
+          runbook: >-
+            1) Query audit.events for event_action='REFRESH_TOKEN_REUSE_DETECTED' and correlation_id;
+            2) Correlate source IP/ASN in your central SIEM; 3) Verify principal
+            Passkey/MFA enrollment and enforce credential reset if compromise is confirmed.
+
+      - alert: SovereignIamTlsCertificateExpiringSoon
+        expr: >-
+          ((iam_tls_certificate_not_after_timestamp_seconds - time()) / 86400) < 21
+          and ((iam_tls_certificate_not_after_timestamp_seconds - time()) / 86400) >= 7
+        for: 5m
+        labels:
+          severity: warning
+          service: sovereign-iam
+          category: tls-lifecycle
+          owner: platform-sre
+        annotations:
+          summary: "WARNING: Salus IAM Auth TLS 1.3 certificate expires in {{ $value | humanize }} days"
+          description: >-
+            X.509 certificate on {{ $labels.instance }} (:8460/:8461/:8469) has fewer than 21 days
+            of remaining validity (CycloneDX 1.6 CBOM monitor).
+          runbook: >-
+            Rotate leaf certificate via your PKI / secret manager (HashiCorp Vault / OpenBao),
+            reload iam-server TLS config, and confirm GET /api/v1/pqc/cbom reflects new not_after.
+
+      - alert: SovereignIamTlsCertificateExpiryCritical
+        expr: ((iam_tls_certificate_not_after_timestamp_seconds - time()) / 86400) < 7
+        for: 1m
+        labels:
+          severity: critical
+          service: sovereign-iam
+          category: tls-lifecycle
+          owner: platform-sre
+        annotations:
+          summary: "CRITICAL: Salus IAM Auth TLS 1.3 certificate expires in < 7 days ({{ $value | humanize }}d)"
+          description: >-
+            Imminent TLS certificate expiration on {{ $labels.instance }}. Downstream OIDC Relying
+            Parties and SovereignLanClient mTLS will fail closed upon expiry.
+          runbook: >-
+            Execute emergency certificate rotation from your PKI / Vault, run
+            deploy/preflight-check.sh, and verify TLS handshake with X25519MLKEM768.
+
+  - name: sovereign_iam.bulkheads_and_capacity
+    interval: 15s
+    rules:
+      - alert: SovereignIamArgon2BulkheadSaturated
+        expr: iam_argon2_semaphore_available == 0
+        for: 1m
+        labels:
+          severity: warning
+          service: sovereign-iam
+          category: bulkhead-capacity
+          invariant: AD-03
+          owner: platform-sre
+        annotations:
+          summary: "WARNING [AD-03]: Argon2id 8-slot memory semaphore saturated for >= 1m on {{ $labels.instance }}"
+          description: >-
+            All 8 concurrent Argon2id slots (512 MiB memory ceiling) are continuously occupied.
+            Requests waiting > 250 ms will shed load with HTTP 429 RATE_LIMITED.
+          runbook: >-
+            Inspect iam_bot_defense_decisions_total{tier,verdict} for credential-stuffing bursts;
+            tighten tenant defense.risk_policies tier1_elevation_score if automated traffic bypassed Tier 0.
+
+      - alert: SovereignIamArgon2BulkheadRejectingLogins
+        expr: rate(iam_argon2_semaphore_rejected_total[2m]) > 0.5
+        for: 1m
+        labels:
+          severity: critical
+          service: sovereign-iam
+          category: bulkhead-capacity
+          invariant: AD-03
+          owner: platform-sre
+        annotations:
+          summary: "CRITICAL [AD-03]: Argon2id bulkhead shedding authentication load ({{ $value | humanize }}/s HTTP 429)"
+          description: >-
+            Argon2id semaphore wait exceeded 250 ms threshold and is actively rejecting login/register
+            requests on {{ $labels.instance }} while preserving the 512 MiB Zero-OOM ceiling.
+          runbook: >-
+            1) Elevate affected tenant bot_defense_mode to require Tier-1 offline PQC/Passkey attestation;
+            2) Verify container memory stays within 768 MiB cgroup limit; 3) Scale horizontally across replicas if legitimate burst.
+
+      - alert: SovereignIamPostgresPoolExhaustionRisk
+        expr: >-
+          (
+            iam_db_pool_connections_active
+            / clamp_min(iam_db_pool_connections_active + iam_db_pool_connections_idle, 1)
+          ) > 0.85
+          or iam_db_pool_connections_wait_ms > 50
+        for: 2m
+        labels:
+          severity: critical
+          service: sovereign-iam
+          category: database-pool
+          invariant: AD-03
+          owner: platform-sre
+        annotations:
+          summary: "CRITICAL [AD-03]: PostgreSQL 16 connection pool saturation or acquire wait > 50 ms"
+          description: >-
+            Pool utilization exceeded 85% (caps: iam-server=20, iam-worker=8, PG16=60) or pool
+            wait time reached {{ $value }} ms on {{ $labels.instance }}.
+          runbook: >-
+            Check pg_stat_activity on 127.0.0.1:8469 for long-running queries; confirm no code path
+            holds a connection across external HTTP/LDAPS/Vault I/O.
+
+  - name: sovereign_iam.outbox_worm_and_slos
+    interval: 30s
+    rules:
+      - alert: SovereignIamOutboxLagHigh
+        expr: iam_outbox_pending_events > 250
+        for: 2m
+        labels:
+          severity: warning
+          service: sovereign-iam
+          category: async-outbox
+          invariant: AD-09
+          owner: platform-sre
+        annotations:
+          summary: "WARNING [AD-09]: Transactional Outbox backlog at {{ $value }} pending CloudEvents"
+          description: >-
+            kernel.outbox_events pending queue exceeded 250 events for 2m. Cache invalidations,
+            SCIM outbound sync, or webhook dispatches are lagging.
+          runbook: >-
+            Check sovereign_iam_worker container health, downstream webhook latency, and
+            kernel.dlq_events growth on PostgreSQL 16 (:8469).
+
+      - alert: SovereignIamOutboxLagCritical
+        expr: iam_outbox_pending_events > 1000
+        for: 5m
+        labels:
+          severity: critical
+          service: sovereign-iam
+          category: async-outbox
+          invariant: AD-09
+          owner: platform-sre
+        annotations:
+          summary: "CRITICAL [AD-09]: Transactional Outbox backlog critical ({{ $value }} events > 1000 for 5m)"
+          description: >-
+            Severe Outbox drain stall detected. Zookie cache invalidation and offboarding
+            propagation events (iam.principal.offboarded.v1) are delayed.
+          runbook: >-
+            1) Inspect sovereign_iam_worker logs (`docker compose logs --tail=200 iam-worker`);
+            2) Verify iam-worker PG16 pool (max=8) and outbound Dual HTTP Guard circuit breakers;
+            3) Restart iam-worker if deadlocked and inspect kernel.dlq_events.
+
+      - alert: SovereignIamWormAnchorStalled
+        expr: iam_outbox_pending_events > 0 and increase(iam_worm_anchors_sealed_total[15m]) == 0
+        for: 5m
+        labels:
+          severity: warning
+          service: sovereign-iam
+          category: audit-worm
+          invariant: AD-10
+          owner: platform-sre
+        annotations:
+          summary: "WARNING [AD-10]: No FIPS 205 SLH-DSA WORM audit anchors sealed in the last 15m"
+          description: >-
+            iam-worker has not sealed a new SHA3-256 Merkle + SLH-DSA-SHAKE-128f WORM batch
+            while domain activity is present.
+          runbook: >-
+            Verify HTTP KV Vault signing key unseal access and S3 Object Lock WORM / SIEM
+            connectivity from sovereign_iam_worker.
+
+      - alert: SovereignIamZanzibarCheckLatencySloBurn
+        expr: >-
+          histogram_quantile(
+            0.95,
+            sum by (le, path) (rate(iam_authz_check_duration_seconds_bucket[5m]))
+          ) > 0.002
+        for: 3m
+        labels:
+          severity: warning
+          service: sovereign-iam
+          category: slo-latency
+          invariant: AD-08
+          owner: platform-sre
+        annotations:
+          summary: "WARNING [AD-08]: AuthzService/Check p95 latency breached 2.0 ms SLO (path={{ $labels.path }})"
+          description: >-
+            Zanzibar ReBAC/RBAC evaluation p95 reached {{ $value | humanizeDuration }} (SLO < 2.0 ms).
+          runbook: >-
+            Inspect iam_authz_zookie_lag and PostgreSQL 16 Index Only Scan hit ratio on
+            authz.tuples (idx_tuples_rbac_direct_fast_path / idx_tuples_forward_check_covering).

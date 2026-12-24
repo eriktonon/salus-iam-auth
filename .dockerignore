@@ -1,0 +1,61 @@
+# =============================================================================
+# Sovereign IAM v1 — Hardened Docker Build Context Ignore Rules
+# Ensures zero secrets, keys, local .env files, or heavy build caches ever
+# enter the container build context (Build-to-Manage).
+# =============================================================================
+
+# Version control & CI/agent metadata
+.git
+.gitignore
+.gitlab-ci.yml
+.github/
+
+# Local Rust build caches & intermediate artifacts
+target/
+.cargo/
+**/*.rs.bk
+*.pdb
+
+# Secrets, environment files & cryptographic material (NEVER bake into images)
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.crt
+*.cer
+*.enc
+.vault_key
+
+# Container orchestration, SRE scripts & rollback SQL (not needed in image build)
+Dockerfile*
+docker-compose*.yml
+deploy/**
+scripts/**
+migrations/rollback/
+
+# Documentation & Markdown (preserve only frozen Protobuf & OpenAPI contracts
+# required by tonic-build / prost-build / compile-time contract embedding)
+docs/**
+!docs
+!docs/contracts
+!docs/contracts/*.proto
+!docs/contracts/*.yaml
+*.md
+
+# Editor, OS & temporary runtime artifacts
+node_modules/
+dist/
+data/
+backups/
+tmp/
+*.log
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
+__pycache__/
