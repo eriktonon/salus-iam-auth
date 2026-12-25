@@ -6,6 +6,8 @@
 
 A superfície pública de produto e API utiliza o nome **Salus IAM Auth**, enquanto as crates internas do workspace (`sovereign-iam`, `iam-server`, `iam-worker`, `iam-pqc-sdk`), a faixa dedicada de portas (`:8460..8469`) e o cookie de sessão web (`sovereign_iam_sid`) preservam identificadores estáveis de runtime para sistemas consumidores.
 
+O Salus IAM Auth é a engine IAM central para produtos novos: Identity Provider (IdP) e Policy Decision Point (PDP). Aplicações consumidoras entram como Relying Party (RP) e Policy Enforcement Point (PEP). Elas verificam tokens, aplicam invariantes locais de recurso e deixam hashing de senha, emissão de sessão e decisão Zanzibar no Salus. O contrato curto do consumidor está em [docs/contracts/salus-consumer-contract.md](docs/contracts/salus-consumer-contract.md). O caminho mínimo de onboarding está em [docs/01-visao-geral/salus-engine-iam-central-para-produtos-novos.md](docs/01-visao-geral/salus-engine-iam-central-para-produtos-novos.md).
+
 | Atributo | Valor |
 |---|---|
 | Versão | `1.0.0` |
@@ -364,7 +366,8 @@ salus-iam-auth/
 ├── migrations/                           # Migrations PostgreSQL 16 V1..V8 + migrations/rollback/V1..V8
 ├── deploy/                               # preflight-check.sh e prometheus-alerts.yml (11 regras de alerta SLO/segurança)
 ├── scripts/                              # db-backup.sh (umask 077 dump custom + DDL puro + manifesto SHA-256)
-└── docs/                                 # Contratos de API, OpenAPI 3.1, Protobuf, modelo ER, guia SDK e runbook SRE
+├── CHANGELOG.md                          # Histórico Keep a Changelog (v1.0.0 inclui a árvore documental bilíngue)
+└── docs/                                 # Contratos longos e 28 guias operacionais em docs/ (PT) e docs/en/ (EN)
 ```
 
 ### Todas as 15 Crates e Binários do Cargo Workspace
@@ -428,30 +431,50 @@ Consulte [.env.example](.env.example) para o template completo.
 | `IAM_SERVER_DB_MAX_CONNS` / `IAM_WORKER_DB_MAX_CONNS` | Não | `20` / `8` | Tetos rígidos de pool `sqlx` (`IAM_PG_MAX_CONNECTIONS=60`) |
 | `IAM_ARGON2_MAX_CONCURRENT` | Não | `8` | Slots concorrentes de Argon2id (`8 * 64 MiB = 512 MiB` teto de RAM; espera `> 250 ms` retorna `429`) |
 | `IAM_VAULT_URL` / `IAM_VAULT_KEK_MOUNT` | Não | `https://10.20.30.10:8200` / `sovereign-iam/pqc-kek` | Endpoint do cofre HTTP KV v2 (HashiCorp Vault / OpenBao) e caminho do mount KEK |
-| `IAM_PQC_STRICT_KAT` | Não | `true` | Executa autotestes fail-closed NIST FIPS 203/204/205 antes de abrir sockets |
-| `IAM_TLS_ENABLED` / `IAM_TLS_HYBRID_GROUP` | Não | `false` / `X25519MLKEM768` | Habilita TLS 1.3 nativo com troca de chaves pós-quântica usando `IAM_TLS_CERT_PATH` e `IAM_TLS_KEY_PATH` |
+| `IAM_PQC_STRICT_KAT` | Não | `true` | Presente no template. O runtime sempre executa `verify_nist_kats()` antes do bind. Nenhum `.rs` lê esta variável. |
+| `IAM_TLS_ENABLED` / `IAM_TLS_HYBRID_GROUP` | Não | `false` / `X25519MLKEM768` | `IAM_TLS_ENABLED` e os caminhos de certificado ligam TLS 1.3. `IAM_TLS_HYBRID_GROUP` está listada e não é lida pelo Rust. |
 | `IAM_TRUST_PROXY_HEADERS` / `IAM_TRUSTED_PROXIES` | Não | `false` / `127.0.0.1/32,::1/128` | Só interpreta `X-Forwarded-For` / `X-Real-Ip` quando `true` e o peer TCP pertence a `IAM_TRUSTED_PROXIES` |
 | `IAM_LAN_ALLOWLIST_CIDR` | Não | `10.20.30.0/24` | Faixa CIDR interna permitida pelo `SovereignLanClient` |
 | `IAM_OUTBOX_POLL_INTERVAL_MS` / `IAM_WORM_ANCHOR_INTERVAL_SECS` | Não | `500` / `60` | Intervalo de polling do `iam-worker` em `kernel.outbox_events` e cadência de âncoras WORM `SLH-DSA` |
 
 ---
 
-## Índice de Documentação
+## Documentação
+
+O Salus IAM Auth é headless e API-first. Não há portal web `#/docs` nem Hosted Login UI na `v1.0.0`. Os guias em português ficam em `docs/` e [docs/manifest.json](docs/manifest.json). Os guias em inglês ficam em `docs/en/` e [docs/en/manifest.json](docs/en/manifest.json). Os slugs coincidem nas duas árvores. Cada guia traz frontmatter (`title`, `slug`, `category`, `order`, `version: "1.0.0"`).
+
+Estes guias descrevem procedimentos que o código, os testes ou os scripts já executam. Limites e trabalho pendente estão só em [docs/02-operacao-e-deploy/roadmap-limites-e-features.md](docs/02-operacao-e-deploy/roadmap-limites-e-features.md). Contratos profundos permanecem nos arquivos longos abaixo. Os guias apontam para esses arquivos e não duplicam o OpenAPI.
+
+O catálogo tem 28 guias, cada capacidade com página própria.
+
+| Trilha | Guias em `docs/` |
+| :--- | :--- |
+| **1. Visão Geral e Arquitetura** | [Introdução e Arquitetura](docs/01-visao-geral/introducao-e-arquitetura.md) · [Salus como engine IAM central](docs/01-visao-geral/salus-engine-iam-central-para-produtos-novos.md) |
+| **2. Operação e Deploy** | [Docker Compose e Variáveis](docs/02-operacao-e-deploy/instalacao-docker-compose-e-variaveis.md) · [TLS PQC, preflight e probes](docs/02-operacao-e-deploy/tls-pqc-preflight-e-probes.md) · [Backup, restore, upgrade e rotação](docs/02-operacao-e-deploy/backup-restore-upgrade-e-rotacao.md) · [Hardening, preflight e Dockerfile](docs/02-operacao-e-deploy/hardening-container-preflight-e-dockerfile.md) · [Alertas Prometheus e playbooks](docs/02-operacao-e-deploy/alertas-prometheus-e-playbooks.md) · [PostgreSQL 7 schemas](docs/02-operacao-e-deploy/modelo-postgresql-7-schemas.md) · [Roadmap, limites e features](docs/02-operacao-e-deploy/roadmap-limites-e-features.md) |
+| **3. Autenticação, OAuth e Diretório** | [OAuth 2.1 PAR/PKCE](docs/03-autenticacao-oauth-e-diretorio/oauth21-par-pkce-refresh-e-introspect.md) · [Passkeys](docs/03-autenticacao-oauth-e-diretorio/passkeys-webauthn-fido2.md) · [Login Phantom e Argon2id](docs/03-autenticacao-oauth-e-diretorio/login-phantom-argon2-e-sessoes.md) · [Diretório admin](docs/03-autenticacao-oauth-e-diretorio/diretorio-usuarios-admin.md) · [SCIM e offboarding](docs/03-autenticacao-oauth-e-diretorio/scim-provisioning-e-offboarding.md) · [Federação e anti-auto-merge](docs/03-autenticacao-oauth-e-diretorio/federacao-idps-e-anti-auto-merge.md) |
+| **4. Criptografia Pós-Quântica** | [KATs, CBOM, suítes e health](docs/04-criptografia-pos-quantica/kats-cbom-suites-e-health.md) · [Split-Token](docs/04-criptografia-pos-quantica/split-token-phantom-eddsa-hibrido.md) · [Envelope Vault e rotação de chaves](docs/04-criptografia-pos-quantica/envelope-vault-master-seed-e-rotacao-de-chaves.md) · [WORM e SLH-DSA](docs/04-criptografia-pos-quantica/worm-hash-chain-e-slh-dsa.md) · [Verificação forense WORM](docs/04-criptografia-pos-quantica/verificacao-forense-ancoras-worm.md) |
+| **5. Integração de Produtos** | [Contrato RP e PEP](docs/05-integracao-de-produtos/contrato-consumidor-rp-e-pep.md) · [RPs OIDC](docs/05-integracao-de-produtos/oidc-relying-parties-gitlab-grafana-k8s.md) · [S2S e iam-pqc-sdk](docs/05-integracao-de-produtos/s2s-iam-pqc-sdk-rfc8693-e-zanzibar.md) · [Zanzibar e Zookie](docs/05-integracao-de-produtos/zanzibar-schema-tuples-check-e-zookie.md) · [Wally West, Aegis e produtos novos](docs/05-integracao-de-produtos/wally-west-aegis-e-novos-produtos.md) · [Receitas SDK](docs/05-integracao-de-produtos/receitas-sdk-bff-oidc-s2s-botdefense.md) |
+| **6. Referência de API e Segurança** | [HTTP, gRPC, probes e métricas](docs/06-referencia-api-e-seguranca/contrato-http-grpc-probes-e-metricas.md) · [BotDefense](docs/06-referencia-api-e-seguranca/botdefense-tiers-e-attestacao.md) |
+
+Índice em inglês: os mesmos slugs sob `docs/en/`.
+
+### Referências longas (mantidas)
 
 | Documento | Escopo |
 |---|---|
 | [ARCHITECTURE-SPINE.md](ARCHITECTURE-SPINE.md) | Invariantes arquiteturais (`AD-01..AD-10`), mapa de ownership de crates, decisões dialéticas e SLOs |
 | [SPEC.md](SPEC.md) | Capacidades funcionais (`CAP-01..CAP-08`), restrições, não-objetivos e critérios mensuráveis de aceite |
-| [docs/contracts/sovereign-iam-api-contract.md](docs/contracts/sovereign-iam-api-contract.md) | Contrato de rotas REST e gRPC, envelopes JSON de erro, payloads críticos e traits Rust das portas hexagonais |
-| [docs/contracts/salus-consumer-contract.md](docs/contracts/salus-consumer-contract.md) | Contrato resumido de integração para Relying Parties e Policy Enforcement Points (PEP) |
+| [docs/contracts/sovereign-iam-api-contract.md](docs/contracts/sovereign-iam-api-contract.md) · [EN](docs/en/contracts/sovereign-iam-api-contract.md) | Contrato de rotas REST e gRPC, envelopes JSON de erro, payloads críticos e traits Rust das portas hexagonais |
+| [docs/contracts/salus-consumer-contract.md](docs/contracts/salus-consumer-contract.md) · [EN](docs/en/contracts/salus-consumer-contract.md) | Contrato resumido de integração para Relying Parties e Policy Enforcement Points (PEP) |
 | [docs/contracts/openapi-v1.yaml](docs/contracts/openapi-v1.yaml) | Especificação completa OpenAPI 3.1 |
 | [docs/contracts/authz-v1.proto](docs/contracts/authz-v1.proto) | Contrato Protobuf v3 do `:8461` `sovereign.iam.authz.v1.AuthzService` |
-| [docs/database-model.md](docs/database-model.md) | Diagrama ER Mermaid (7 schemas / 26 tabelas), planos `EXPLAIN (ANALYZE, BUFFERS)` e tuning PostgreSQL 16 |
-| [docs/sdk-integration-guide.md](docs/sdk-integration-guide.md) | Receitas passo a passo para Web BFFs, RPs OIDC (GitLab/Grafana/K8s), S2S `iam-pqc-sdk` e `BotDefensePort` |
-| [docs/runbook-sre.md](docs/runbook-sre.md) | Operação Day-2: preflight, rolling upgrades, snapshots `db-backup.sh`, rotação de chaves, offboarding SCIM e playbooks Prometheus |
-| [docs/security-audit-report.md](docs/security-audit-report.md) | Relatório de auditoria white-box cobrindo criptografia, SQL parametrizado, anti-SSRF, RBAC/ReBAC multi-tenant e triggers WORM |
-| [docs/architecture/adr-salus-facade-aegis-rp.md](docs/architecture/adr-salus-facade-aegis-rp.md) | ADR sobre a fachada de produto Salus IAM Auth e separação Relying Party / PEP |
-| [docs/plans/2026-12-20-federated-login-oidc-and-http3.md](docs/plans/2026-12-20-federated-login-oidc-and-http3.md) | Plano técnico de login federado OIDC/OAuth via redirecionamento (`idp_hint`) e avaliação de transporte HTTP/3 |
+| [docs/database-model.md](docs/database-model.md) · [EN](docs/en/database-model.md) | Diagrama ER Mermaid (7 schemas / 26 tabelas), planos `EXPLAIN (ANALYZE, BUFFERS)` e tuning PostgreSQL 16 |
+| [docs/sdk-integration-guide.md](docs/sdk-integration-guide.md) · [EN](docs/en/sdk-integration-guide.md) | Receitas passo a passo para Web BFFs, RPs OIDC (GitLab/Grafana/K8s), S2S `iam-pqc-sdk` e `BotDefensePort` |
+| [docs/runbook-sre.md](docs/runbook-sre.md) · [EN](docs/en/runbook-sre.md) | Operação Day-2: preflight, rolling upgrades, snapshots `db-backup.sh`, rotação de chaves, offboarding SCIM e playbooks Prometheus |
+| [docs/security-audit-report.md](docs/security-audit-report.md) · [EN](docs/en/security-audit-report.md) | Relatório de auditoria white-box cobrindo criptografia, SQL parametrizado, anti-SSRF, RBAC/ReBAC multi-tenant e triggers WORM |
+| [docs/architecture/adr-salus-facade-aegis-rp.md](docs/architecture/adr-salus-facade-aegis-rp.md) · [EN](docs/en/architecture/adr-salus-facade-aegis-rp.md) | ADR sobre a fachada de produto Salus IAM Auth e separação Relying Party / PEP |
+| [docs/plans/2026-12-20-federated-login-oidc-and-http3.md](docs/plans/2026-12-20-federated-login-oidc-and-http3.md) · [EN](docs/en/plans/2026-12-20-federated-login-oidc-and-http3.md) | Plano técnico de login federado OIDC/OAuth via redirecionamento (`idp_hint`) e avaliação de transporte HTTP/3 |
+| [CHANGELOG.md](CHANGELOG.md) | Histórico Keep a Changelog da `v1.0.0` |
 
 ---
 

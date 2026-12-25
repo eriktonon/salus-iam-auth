@@ -15,6 +15,10 @@
 *.enc
 .vault_key
 
+# Agent working memory (never publish)
+.pe-agents-ibm/
+_pe-agents/
+
 # Node / SDK / IDE / OS
 node_modules/
 dist/

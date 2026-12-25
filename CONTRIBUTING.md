@@ -109,6 +109,26 @@ find crates bins -name '*.rs' -print0 | xargs -0 wc -l | awk '$2 != "total" && $
 docker compose --env-file .env.example config -q
 MIN_AVAILABLE_RAM_MIB=512 MIN_ZEROSWAP_TOTAL_RAM_MIB=1024 \
   ./deploy/preflight-check.sh --env-file .env.example --validate-template --upgrade
+
+# 7. Bilingual docs integrity (manifests, files, matching slugs)
+python3 - <<'PY'
+import json, pathlib
+root = pathlib.Path('.')
+for man, base in [('docs/manifest.json','docs'), ('docs/en/manifest.json','docs/en')]:
+    data = json.loads((root/man).read_text())
+    arts = data['articles']
+    assert len(arts) == 28, (man, len(arts))
+    for art in arts:
+        path = root/base/art['file']
+        assert path.is_file() and path.stat().st_size > 0, path
+        text = path.read_text()
+        assert f'slug: "{art["slug"]}"' in text, path
+pt = json.loads((root/'docs/manifest.json').read_text())
+en = json.loads((root/'docs/en/manifest.json').read_text())
+assert [a['slug'] for a in pt['articles']] == [a['slug'] for a in en['articles']]
+assert [a['file'] for a in pt['articles']] == [a['file'] for a in en['articles']]
+print('DOCS_INTEGRITY_OK')
+PY
 ```
 
 ---
@@ -119,6 +139,24 @@ MIN_AVAILABLE_RAM_MIB=512 MIN_ZEROSWAP_TOTAL_RAM_MIB=1024 \
 2. Write commit messages following **Conventional Commits** (`feat(bc-authz-zanzibar): ...`, `fix(kernel-pqc): ...`, `docs: ...`). Never commit `.env` files, private keys, or real tokens.
 3. Update [docs/contracts/openapi-v1.yaml](docs/contracts/openapi-v1.yaml), [docs/contracts/authz-v1.proto](docs/contracts/authz-v1.proto), and relevant guides under `docs/` whenever public endpoints, DTOs, or configuration variables change.
 4. Open a Pull Request against `main` summarizing the problem, architectural trade-offs, test coverage added, and verification output.
+
+### Documentation trees (`docs/` and `docs/en/`)
+
+Salus IAM Auth is headless. There is no `#/docs` portal. Public operational guides live in two trees:
+
+- Portuguese: `docs/<category>/<slug>.md`, indexed by [docs/manifest.json](docs/manifest.json)
+- English: `docs/en/<category>/<slug>.md`, indexed by [docs/en/manifest.json](docs/en/manifest.json)
+
+Rules:
+
+1. Keep the same `slug` in both languages.
+2. Every guide needs frontmatter with `title`, `slug`, `category`, `order` and `version` (currently `"1.0.0"`).
+3. `docs/en/manifest.json` mirrors `docs/manifest.json` (same categories, slugs, `file` paths and order) with English titles and summaries.
+4. Document only behavior that code, tests or scripts already implement. Put unsupported or unrehearsed items on the roadmap guide. Do not claim that documentation is complete.
+5. Keep the long contracts (`docs/contracts/*`, `docs/database-model.md`, `docs/sdk-integration-guide.md`, `docs/runbook-sre.md`, `docs/security-audit-report.md`, ADR and plans). New guides link to those files. Do not duplicate OpenAPI.
+6. Public docs use `https://iam.example.internal:8460` and `http://127.0.0.1:8460`. Do not publish private LAN addresses.
+7. Discovery is per tenant slug created at bootstrap. Do not document a fixed public slug named `root`.
+8. When a public endpoint, probe, environment variable or consumer contract changes, update both language trees and both manifests in the same change.
 
 ---
 

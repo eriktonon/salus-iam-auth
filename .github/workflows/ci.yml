@@ -25,6 +25,7 @@ jobs:
   rust-check-and-test:
     name: Rust fmt, Clippy & Workspace Tests
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -55,7 +56,7 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Run Clippy lints (-D warnings)
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Enforce hexagonal workspace boundaries & dalek 3.x invariant
         run: |
@@ -85,7 +86,30 @@ jobs:
           fi
 
       - name: Run workspace test suite (NIST FIPS 203/204/205 KATs, AuthN, OAuth 2.1, SCIM, Zanzibar & WORM)
-        run: cargo test --workspace
+        run: cargo test --workspace --locked
+
+      - name: Validate bilingual docs manifests and guides
+        run: |
+          python3 - <<'PY'
+          import json, pathlib
+          root = pathlib.Path('.')
+          for man, base in [('docs/manifest.json','docs'), ('docs/en/manifest.json','docs/en')]:
+              data = json.loads((root/man).read_text())
+              arts = data['articles']
+              assert data.get('version') == '1.0.0', man
+              assert len(arts) == 28, (man, len(arts))
+              for art in arts:
+                  path = root/base/art['file']
+                  assert path.is_file() and path.stat().st_size > 0, path
+                  text = path.read_text()
+                  assert f'slug: "{art["slug"]}"' in text, path
+                  assert '192.168.' not in text, path
+          pt = json.loads((root/'docs/manifest.json').read_text())
+          en = json.loads((root/'docs/en/manifest.json').read_text())
+          assert [a['slug'] for a in pt['articles']] == [a['slug'] for a in en['articles']]
+          assert [a['file'] for a in pt['articles']] == [a['file'] for a in en['articles']]
+          print('DOCS_INTEGRITY_OK')
+          PY
 
   docker-build:
     name: Docker Multi-Stage Build & Compose Validation

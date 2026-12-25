@@ -65,6 +65,37 @@ validate:architecture-and-lints:
         exit 1
       fi
 
+validate:docs-integrity:
+  stage: validate
+  image:
+    name: $RUST_CI_IMAGE
+    pull_policy: [if-not-present, always]
+  before_script:
+    - export DEBIAN_FRONTEND=noninteractive
+    - apt-get update && apt-get install -y --no-install-recommends python3 ca-certificates && rm -rf /var/lib/apt/lists/*
+  script:
+    - |
+      python3 - <<'PY'
+      import json, pathlib
+      root = pathlib.Path('.')
+      for man, base in [('docs/manifest.json','docs'), ('docs/en/manifest.json','docs/en')]:
+          data = json.loads((root/man).read_text())
+          arts = data['articles']
+          assert data.get('version') == '1.0.0', man
+          assert len(arts) == 28, (man, len(arts))
+          for art in arts:
+              path = root/base/art['file']
+              assert path.is_file() and path.stat().st_size > 0, path
+              text = path.read_text()
+              assert f'slug: "{art["slug"]}"' in text, path
+              assert '192.168.' not in text, path
+      pt = json.loads((root/'docs/manifest.json').read_text())
+      en = json.loads((root/'docs/en/manifest.json').read_text())
+      assert [a['slug'] for a in pt['articles']] == [a['slug'] for a in en['articles']]
+      assert [a['file'] for a in pt['articles']] == [a['file'] for a in en['articles']]
+      print('DOCS_INTEGRITY_OK')
+      PY
+
 test:pqc-kats-and-authz:
   stage: test
   extends: .rust_cache
@@ -101,6 +132,7 @@ security:zero-secrets-and-advisories:
     - grep -A1 '^name = "x25519-dalek"$' Cargo.lock | grep -q 'version = "3\.'
     - "! grep -A1 '^name = \"\\(ed25519\\|x25519\\)-dalek\"$' Cargo.lock | grep -q 'version = \"2\\.'"
     - "! grep -RInE 'BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY' crates/ bins/ migrations/ || exit 1"
+    - "! grep -RInF '192.168.' README.md README.pt-BR.md docs/manifest.json docs/en/manifest.json docs/01-visao-geral docs/02-operacao-e-deploy docs/03-autenticacao-oauth-e-diretorio docs/04-criptografia-pos-quantica docs/05-integracao-de-produtos docs/06-referencia-api-e-seguranca docs/en/01-visao-geral docs/en/02-operacao-e-deploy docs/en/03-autenticacao-oauth-e-diretorio docs/en/04-criptografia-pos-quantica docs/en/05-integracao-de-produtos docs/en/06-referencia-api-e-seguranca || exit 1"
 
 deploy:preflight-gate:
   stage: deploy
