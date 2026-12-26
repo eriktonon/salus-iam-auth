@@ -4,7 +4,7 @@ slug: "verificacao-forense-ancoras-worm"
 sidebar_position: 5
 category: "criptografia-pos-quantica"
 order: 5
-version: "1.0.0"
+version: "1.1.0"
 ---
 
 # Forensic verification of WORM anchors

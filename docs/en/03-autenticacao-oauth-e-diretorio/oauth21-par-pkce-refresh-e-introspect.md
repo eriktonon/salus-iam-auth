@@ -4,28 +4,31 @@ slug: "oauth21-par-pkce-refresh-e-introspect"
 sidebar_position: 1
 category: "autenticacao-oauth-e-diretorio"
 order: 1
-version: "1.0.0"
+version: "1.1.0"
 ---
 
 # OAuth 2.1: PAR, PKCE, refresh and introspect
 
-The tenant exposes OAuth 2.1 at `/t/{slug}/oauth2/*`. Discovery announces PAR, PKCE `S256` and `EdDSA`. Implicit flow is not in the document. Long payloads: [docs/sdk-integration-guide.md](../sdk-integration-guide.md) and [docs/contracts/openapi-v1.yaml](../../contracts/openapi-v1.yaml).
+The tenant exposes OAuth 2.1 and OIDC Core at `/t/{slug}/oauth2/*`. Discovery announces PAR, PKCE `S256`, `client_secret_basic` (`Authorization: Basic`), `/oauth2/userinfo`, `Ed25519` (RFC 9864) / `EdDSA`, and `dpop_signing_alg_values_supported` (`ML-DSA-65`, `MLDSA65-Ed25519-SHA512`, `Ed25519`, `EdDSA`). Implicit flow is excluded. Runnable Node.js, Python, Go, and Rust examples: [plugar-salus-em-5-minutos-nodejs-python-go-rust](../05-integracao-de-produtos/plugar-salus-em-5-minutos-nodejs-python-go-rust.md).
 
-`GET /oauth2/authorize` requires a Phantom session. Without Hosted Login UI, the BFF authenticates first. Limit: [roadmap](../02-operacao-e-deploy/roadmap-limites-e-features.md).
+On unauthenticated browser requests (`Accept: text/html`), `GET /t/{slug}/oauth2/authorize` redirects `302 -> /t/{slug}/login` (WCAG 2.1 AA Hosted Login UI) and, when `first_party_skip_consent=false`, to `/t/{slug}/consent`. Non-HTML API calls without a session receive JSON `401`.
 
 ## Endpoints
 
 | Method | Path | Auth |
 | :--- | :--- | :--- |
-| `POST` | `/t/{slug}/oauth2/par` | `client_id` (+ secret if confidential) |
-| `GET` | `/t/{slug}/oauth2/authorize` | Phantom session |
-| `POST` | `/t/{slug}/oauth2/token` | JSON or `application/x-www-form-urlencoded` |
-| `POST` | `/t/{slug}/oauth2/introspect` | `iam:admin` or `iam:authz:check` |
-| `POST` | `/t/{slug}/oauth2/revoke` | tenant session or Bearer |
+| `POST` | `/t/{slug}/oauth2/par` | `Authorization: Basic` (`client_secret_basic`) or body `client_id` (+ secret) (+ opt. `DPoP`) |
+| `GET` | `/t/{slug}/oauth2/authorize` | Phantom session (or `302 -> /t/{slug}/login` for HTML browsers) |
+| `POST` | `/t/{slug}/oauth2/token` | `Authorization: Basic` or body (JSON or `application/x-www-form-urlencoded`, + opt. `DPoP`) |
+| `GET\|POST` | `/t/{slug}/oauth2/userinfo` | `Authorization: Bearer <access_token>` or `Authorization: DPoP <access_token>` + `DPoP` |
+| `POST` | `/t/{slug}/oauth2/introspect` | `Authorization: Basic` (confidential client) or Bearer `iam:admin` / `iam:authz:check` |
+| `POST` | `/t/{slug}/oauth2/revoke` | `Authorization: Basic` or tenant session / Bearer |
 
 ```bash
 curl -fsS "http://127.0.0.1:8460/t/${TENANT_SLUG}/.well-known/openid-configuration" | jq .
 ```
+
+Fields include `issuer`, `authorization_endpoint`, `token_endpoint`, `userinfo_endpoint`, `pushed_authorization_request_endpoint`, `introspection_endpoint`, `revocation_endpoint`, `jwks_uri`, `pqc_jwks_uri`, `token_endpoint_auth_methods_supported: ["client_secret_basic", "client_secret_post", "none"]`, `code_challenge_methods_supported: ["S256"]`, `id_token_signing_alg_values_supported: ["EdDSA", "Ed25519"]`, and `dpop_signing_alg_values_supported`.
 
 ## 1. PAR with PKCE S256
 
@@ -61,28 +64,29 @@ curl -fsS -b /tmp/salus-cookie.jar -D - -o /dev/null \
   "http://127.0.0.1:8460/t/${TENANT_SLUG}/oauth2/authorize?client_id=${CLIENT_ID}&request_uri=${REQUEST_URI}"
 ```
 
-Success: `302` with `Location` containing `code` and `state`. No session: `401` `Phantom session required for /oauth2/authorize`. Non-admin principal requesting `iam:*` or `scim:*`: `403`.
+Success: `302` with `Location` carrying `code`, `state`, and `iss`. Missing session: `302 -> /t/{slug}/login` for HTML browsers (`Accept: text/html`) or JSON `401` for API callers. Non-admin principal requesting `iam:*` or `scim:*`: `403`.
 
-On the HTTP template the `Secure` cookie does not stick in a browser. Use `curl` with a jar in HTTP lab.
+## 3. `authorization_code` token and `/oauth2/userinfo`
 
-## 3. authorization_code token
+> **RFC 6749 §2.3 rule:** When authenticating via `Authorization: Basic` (`-u "${CLIENT_ID}:${CLIENT_SECRET}"`), do **not** duplicate `client_secret` in the request body.
 
 ```bash
-curl -fsS -X POST "http://127.0.0.1:8460/t/${TENANT_SLUG}/oauth2/token" \
-  -H "Content-Type: application/json" \
-  -d "{
-    \"grant_type\": \"authorization_code\",
-    \"client_id\": \"${CLIENT_ID}\",
-    \"client_secret\": \"${CLIENT_SECRET}\",
-    \"redirect_uri\": \"https://product.example.internal/auth/callback\",
-    \"code\": \"${AUTH_CODE}\",
-    \"code_verifier\": \"${CODE_VERIFIER}\"
-  }" | jq .
+TOKENS="$(curl -fsS -u "${CLIENT_ID}:${CLIENT_SECRET}" \
+  -X POST "http://127.0.0.1:8460/t/${TENANT_SLUG}/oauth2/token" \
+  -H "Content-Type: application/x-www-form-urlencoded" \
+  --data-urlencode "grant_type=authorization_code" \
+  --data-urlencode "redirect_uri=https://product.example.internal/auth/callback" \
+  --data-urlencode "code=${AUTH_CODE}" \
+  --data-urlencode "code_verifier=${CODE_VERIFIER}")"
+
+ACCESS_TOKEN="$(printf '%s' "${TOKENS}" | jq -r '.access_token')"
+curl -fsS "http://127.0.0.1:8460/t/${TENANT_SLUG}/oauth2/userinfo" \
+  -H "Authorization: Bearer ${ACCESS_TOKEN}" | jq .
 ```
 
-Response: `access_token`, `token_type`, `expires_in`, and when applicable `id_token` and `refresh_token`. Headers include `Cache-Control: no-store`.
+`/oauth2/token` response: `access_token` (`typ: "at+jwt"`, `token_use: "access"`), `token_type` (`Bearer` or `DPoP`), `expires_in`, and when applicable `id_token` (`token_use: "id"`, strictly for RP login callbacks — never send `id_token` as an API `Bearer` token) and `refresh_token`. Headers include `Cache-Control: no-store`.
 
-The same endpoint accepts `grant_type=refresh_token` and RFC 8693. S2S: [s2s-iam-pqc-sdk-rfc8693-e-zanzibar](../05-integracao-de-produtos/s2s-iam-pqc-sdk-rfc8693-e-zanzibar.md).
+The same endpoint accepts `grant_type=refresh_token`, `grant_type=client_credentials`, and RFC 8693 (`urn:ietf:params:oauth:grant-type:token-exchange`). PQC S2S + `DPoP`: [s2s-iam-pqc-sdk-rfc8693-e-zanzibar](../05-integracao-de-produtos/s2s-iam-pqc-sdk-rfc8693-e-zanzibar.md).
 
 ## 4. Refresh and reuse
 

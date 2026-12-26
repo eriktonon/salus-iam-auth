@@ -1,3 +1,8 @@
+pub mod docs_catalog_a;
+pub mod docs_catalog_b;
+pub mod docs_portal;
+pub mod docs_snippets;
+pub mod docs_styles;
 pub mod hosted_html;
 pub mod hosted_styles;
 

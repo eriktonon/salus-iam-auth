@@ -22,12 +22,16 @@ info:
     identifier: Apache-2.0
 
 servers:
+  - url: http://127.0.0.1:8460
+    description: Local Quickstart & Interactive API Portal (/docs, IAM_TLS_ENABLED=false)
   - url: https://localhost:8460
     description: Salus IAM Auth Control Plane & OIDC/SCIM Server (TLS 1.3 X25519MLKEM768)
   - url: https://127.0.0.1:8460
     description: Local Development Loopback (TLS 1.3 X25519MLKEM768)
 
 tags:
+  - name: DeveloperPortal
+    description: Built-in Zero-CDN WCAG 2.1 AA Interactive API Explorer (/docs) and live OpenAPI 3.1 YAML (/openapi.yaml).
   - name: Observability
     description: Non-anemic Build-to-Manage liveness and readiness probes with NIST KAT status.
   - name: PQC
@@ -50,6 +54,56 @@ tags:
     description: Tamper-evident SHA3-256 hash-chained audit ledger and FIPS 205 SLH-DSA WORM anchors.
 
 paths:
+  /docs:
+    get:
+      operationId: getInteractiveApiDocs
+      tags: [DeveloperPortal]
+      summary: Zero-CDN WCAG 2.1 AA bilingual in-server interactive API explorer & polyglot snippet hub
+      security: []
+      parameters:
+        - name: lang
+          in: query
+          required: false
+          description: Explicit UI language override (`pt` or `en`); falls back to `Accept-Language`.
+          schema:
+            type: string
+            enum: [pt, en]
+      responses:
+        "200":
+          description: Self-contained HTML5 API documentation portal with `default-src 'none'` + per-request 128-bit CSP nonce.
+          content:
+            text/html:
+              schema:
+                type: string
+
+  /openapi.yaml:
+    get:
+      operationId: getLiveOpenApiSpec
+      tags: [DeveloperPortal]
+      summary: Embedded OpenAPI 3.1 YAML contract served directly by iam-server
+      security: []
+      responses:
+        "200":
+          description: OpenAPI 3.1 YAML document.
+          content:
+            application/yaml:
+              schema:
+                type: string
+
+  /api/v1/openapi.yaml:
+    get:
+      operationId: getLiveOpenApiSpecV1Alias
+      tags: [DeveloperPortal]
+      summary: Versioned /api/v1 alias for the embedded OpenAPI 3.1 YAML contract
+      security: []
+      responses:
+        "200":
+          description: OpenAPI 3.1 YAML document.
+          content:
+            application/yaml:
+              schema:
+                type: string
+
   /health:
     get:
       operationId: getHealth
@@ -134,6 +188,14 @@ paths:
       tags: [Tenants]
       summary: Idempotent Day-0 bootstrap of root organization, master tenant, and initial Argon2id admin
       security: []
+      parameters:
+        - name: X-Bootstrap-Token
+          in: header
+          required: true
+          description: One-time setup secret matching `IAM_BOOTSTRAP_SETUP_TOKEN` (verified in constant time).
+          schema:
+            type: string
+            minLength: 16
       requestBody:
         required: true
         content:
@@ -149,6 +211,10 @@ paths:
                 $ref: "#/components/schemas/BootstrapResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "409":
           $ref: "#/components/responses/Conflict"
 
@@ -471,9 +537,14 @@ paths:
       summary: Render Zero-CDN WCAG 2.1 AA Hosted Login & Passkey/TOTP Step-Up UI (strict self CSP)
       security: []
       parameters:
-        - name: return_to
+        - name: client_id
           in: query
-          required: false
+          required: true
+          schema:
+            type: string
+        - name: request_uri
+          in: query
+          required: true
           schema:
             type: string
       responses:
@@ -486,7 +557,7 @@ paths:
     post:
       operationId: submitHostedLoginForm
       tags: [AuthN]
-      summary: Submit Hosted Login credentials/TOTP (CSRF-guarded) and issue Phantom session cookie
+      summary: Submit Hosted Login credentials/TOTP (CSRF & BotDefense guarded) and issue Phantom session cookie
       security: []
       requestBody:
         required: true
@@ -494,8 +565,14 @@ paths:
           application/x-www-form-urlencoded:
             schema:
               type: object
-              required: [email, password, csrf_token]
+              required: [client_id, request_uri, csrf_token, email, password]
               properties:
+                client_id:
+                  type: string
+                request_uri:
+                  type: string
+                csrf_token:
+                  type: string
                 email:
                   type: string
                   format: email
@@ -504,17 +581,73 @@ paths:
                 totp_code:
                   type: string
                   pattern: "^[0-9]{6}$"
-                csrf_token:
-                  type: string
-                return_to:
-                  type: string
       responses:
         "302":
-          description: Authenticated; sets 135 B sovereign_iam_sid Phantom cookie and redirects to return_to or profile.
+          description: Authenticated; sets ~135 B sovereign_iam_sid Phantom cookie (SameSite=Lax) and redirects to /t/{tenant_slug}/consent or OIDC redirect_uri.
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "423":
+          $ref: "#/components/responses/Locked"
         "429":
           $ref: "#/components/responses/RateLimited"
+
+  /t/{tenant_slug}/consent:
+    parameters:
+      - $ref: "#/components/parameters/TenantSlugPath"
+    get:
+      operationId: renderHostedConsentUi
+      tags: [OAuth21]
+      summary: Render Zero-CDN WCAG 2.1 AA OIDC Scope Consent UI when first_party_skip_consent is false
+      security:
+        - PhantomSessionCookie: []
+      parameters:
+        - name: client_id
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: request_uri
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Server-rendered HTML5 OIDC Scope Consent page with strict self-only CSP.
+          content:
+            text/html:
+              schema:
+                type: string
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    post:
+      operationId: submitOidcConsent
+      tags: [OAuth21]
+      summary: Persist principal OIDC scope approval in authn.oidc_consents and complete authorization_code redirect
+      security:
+        - PhantomSessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [client_id, request_uri, csrf_token, decision]
+              properties:
+                client_id:
+                  type: string
+                request_uri:
+                  type: string
+                csrf_token:
+                  type: string
+                decision:
+                  type: string
+                  enum: [approve, deny]
+      responses:
+        "302":
+          description: Redirects back to Relying Party redirect_uri with authorization `code` or `error=access_denied`.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
 
   /t/{tenant_slug}/authn/register:
     parameters:
@@ -564,10 +697,10 @@ paths:
               $ref: "#/components/schemas/LoginRequest"
       responses:
         "200":
-          description: Authenticated; opaque 256-bit Phantom session set in HttpOnly/Secure/SameSite=Strict cookie.
+          description: Authenticated; opaque 256-bit Phantom session set in HttpOnly/[Secure]/SameSite=Lax cookie.
           headers:
             Set-Cookie:
-              description: "sovereign_iam_sid=<43-char-b64u>; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=28800"
+              description: "sovereign_iam_sid=<43-char-b64u>; Path=/; Max-Age=28800; HttpOnly; [Secure;] SameSite=Lax"
               schema:
                 type: string
           content:
@@ -794,48 +927,10 @@ paths:
           schema:
             type: string
       responses:
-        "200":
-          description: Renders Zero-CDN WCAG 2.1 AA OIDC Scope Consent UI when first_party_skip_consent is false.
-          content:
-            text/html:
-              schema:
-                type: string
         "302":
-          description: Redirects to /t/{tenant_slug}/login if unauthenticated in browser, or to redirect_uri with single-use `code` and `state`.
+          description: Redirects to /t/{tenant_slug}/login if unauthenticated in browser, /t/{tenant_slug}/consent if scope approval is needed, or redirect_uri with single-use `code` and `state`.
         "400":
           $ref: "#/components/responses/BadRequest"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-
-  /t/{tenant_slug}/oauth2/consent:
-    parameters:
-      - $ref: "#/components/parameters/TenantSlugPath"
-    post:
-      operationId: submitOidcConsent
-      tags: [OAuth21]
-      summary: Persist principal OIDC scope approval in authn.oidc_consents and complete authorization_code redirect
-      security:
-        - PhantomSessionCookie: []
-      requestBody:
-        required: true
-        content:
-          application/x-www-form-urlencoded:
-            schema:
-              type: object
-              required: [client_id, decision, csrf_token]
-              properties:
-                client_id:
-                  type: string
-                decision:
-                  type: string
-                  enum: [approve, deny]
-                csrf_token:
-                  type: string
-                request_uri:
-                  type: string
-      responses:
-        "302":
-          description: Redirects back to Relying Party redirect_uri with authorization `code` or `error=access_denied`.
         "401":
           $ref: "#/components/responses/Unauthorized"
 
@@ -1004,6 +1099,59 @@ paths:
         "422":
           $ref: "#/components/responses/Unprocessable"
 
+  /api/v1/tenants/{tenant_id}/scim/tokens:
+    parameters:
+      - $ref: "#/components/parameters/TenantIdPath"
+    post:
+      operationId: createScimToken
+      tags: [Federation]
+      summary: Mint scoped SCIM 2.0 provisioning bearer token (bearer_token_once returned only on 201 Created)
+      security:
+        - PhantomSessionCookie: []
+        - HybridPqcBearer: []
+        - OidcEdDsaBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, scopes]
+              properties:
+                name:
+                  type: string
+                scopes:
+                  type: array
+                  items:
+                    type: string
+      responses:
+        "201":
+          description: SCIM bearer token created.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, tenant_id, name, scopes, bearer_token_once]
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  tenant_id:
+                    type: string
+                    format: uuid
+                  name:
+                    type: string
+                  scopes:
+                    type: array
+                    items:
+                      type: string
+                  bearer_token_once:
+                    type: string
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
   /t/{tenant_slug}/federation/{idp_id}/exchange:
     parameters:
       - $ref: "#/components/parameters/TenantSlugPath"
@@ -1110,6 +1258,78 @@ paths:
       responses:
         "204":
           description: User deprovisioned and all sessions/tokens revoked.
+
+  /t/{tenant_slug}/scim/v2/Groups:
+    parameters:
+      - $ref: "#/components/parameters/TenantSlugPath"
+    get:
+      operationId: scimListGroups
+      tags: [Federation]
+      summary: SCIM 2.0 RFC 7644 list provisioned groups
+      security:
+        - ScimBearer: []
+      responses:
+        "200":
+          description: SCIM Group ListResponse.
+          content:
+            application/scim+json:
+              schema:
+                $ref: "#/components/schemas/ScimListResponse"
+    post:
+      operationId: scimCreateGroup
+      tags: [Federation]
+      summary: SCIM 2.0 provision group and initial member bindings
+      security:
+        - ScimBearer: []
+      requestBody:
+        required: true
+        content:
+          application/scim+json:
+            schema:
+              type: object
+              required: [displayName]
+              properties:
+                schemas:
+                  type: array
+                  items:
+                    type: string
+                displayName:
+                  type: string
+                externalId:
+                  type: string
+                members:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      value:
+                        type: string
+      responses:
+        "201":
+          description: SCIM group created.
+          content:
+            application/scim+json:
+              schema:
+                type: object
+
+  /t/{tenant_slug}/scim/v2/Groups/{group_id}:
+    parameters:
+      - $ref: "#/components/parameters/TenantSlugPath"
+      - name: group_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    delete:
+      operationId: scimDeleteGroup
+      tags: [Federation]
+      summary: SCIM 2.0 delete provisioned group
+      security:
+        - ScimBearer: []
+      responses:
+        "204":
+          description: Group deleted.
 
   /api/v1/tenants/{tenant_id}/authz/schema:
     parameters:
@@ -1286,7 +1506,13 @@ components:
       type: apiKey
       in: cookie
       name: sovereign_iam_sid
-      description: 256-bit CSPRNG opaque Phantom session token (~135 B cookie, HttpOnly; Secure; SameSite=Strict).
+      description: 256-bit CSPRNG opaque Phantom session token (~135 B cookie, HttpOnly; [Secure;] SameSite=Lax).
+    BasicClientAuth:
+      type: http
+      scheme: basic
+      description: >-
+        RFC 6749 §2.3.1 client_secret_basic (Authorization Basic base64(urlencode(client_id):urlencode(client_secret)))
+        for /oauth2/par, /token, /introspect, and /revoke.
     OidcEdDsaBearer:
       type: http
       scheme: bearer

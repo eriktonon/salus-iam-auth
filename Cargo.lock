@@ -219,7 +219,7 @@ checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
 name = "bc-audit-worm"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -238,7 +238,7 @@ dependencies = [
 
 [[package]]
 name = "bc-authn-oidc"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "argon2",
  "async-trait",
@@ -262,7 +262,7 @@ dependencies = [
 
 [[package]]
 name = "bc-authz-zanzibar"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "async-trait",
  "chrono",
@@ -279,7 +279,7 @@ dependencies = [
 
 [[package]]
 name = "bc-bot-defense"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -303,7 +303,7 @@ dependencies = [
 
 [[package]]
 name = "bc-federation-scim"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "async-trait",
  "chrono",
@@ -322,7 +322,7 @@ dependencies = [
 
 [[package]]
 name = "bc-tenants"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "argon2",
  "async-trait",
@@ -1299,7 +1299,7 @@ dependencies = [
 
 [[package]]
 name = "iam-pqc-sdk"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -1314,7 +1314,7 @@ dependencies = [
 
 [[package]]
 name = "iam-server"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "async-trait",
  "axum",
@@ -1358,7 +1358,7 @@ dependencies = [
 
 [[package]]
 name = "iam-worker"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "axum",
  "bc-audit-worm",
@@ -1650,7 +1650,7 @@ dependencies = [
 
 [[package]]
 name = "kernel-http-guard"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "hex",
  "hickory-resolver",
@@ -1668,7 +1668,7 @@ dependencies = [
 
 [[package]]
 name = "kernel-observability"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "axum",
  "hex",
@@ -1685,7 +1685,7 @@ dependencies = [
 
 [[package]]
 name = "kernel-outbox"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1699,7 +1699,7 @@ dependencies = [
 
 [[package]]
 name = "kernel-pqc"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
@@ -1729,7 +1729,7 @@ dependencies = [
 
 [[package]]
 name = "kernel-types"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -1739,7 +1739,7 @@ dependencies = [
 
 [[package]]
 name = "kernel-vault"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "async-trait",
  "hex",
@@ -2408,7 +2408,7 @@ checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 
 [[package]]
 name = "salus-cli"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "base64 0.22.1",
  "chrono",

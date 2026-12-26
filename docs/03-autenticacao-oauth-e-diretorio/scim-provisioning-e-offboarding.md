@@ -4,7 +4,7 @@ slug: "scim-provisioning-e-offboarding"
 sidebar_position: 5
 category: "autenticacao-oauth-e-diretorio"
 order: 5
-version: "1.0.0"
+version: "1.1.0"
 ---
 
 # SCIM 2.0: provisionamento e offboarding

@@ -4,14 +4,14 @@ slug: "botdefense-tiers-e-attestacao"
 sidebar_position: 2
 category: "referencia-api-e-seguranca"
 order: 2
-version: "1.0.0"
+version: "1.1.0"
 ---
 
 # BotDefense: tiers e atestação
 
 Login, registro, exchange federado e recovery passam pelo `BotDefensePort` antes do PostgreSQL e do Argon2id. A Receita 4 do [guia SDK](../sdk-integration-guide.md) traz os JSON de prova. Passkeys de login: [passkeys-webauthn-fido2](../03-autenticacao-oauth-e-diretorio/passkeys-webauthn-fido2.md). SCIM: [scim-provisioning-e-offboarding](../03-autenticacao-oauth-e-diretorio/scim-provisioning-e-offboarding.md).
 
-O challenge devolve `required_tier`. O verify atual aceita prova HMAC Tier 0 mesmo quando o challenge pediu Tier 1. Esse gap está no [roadmap](../02-operacao-e-deploy/roadmap-limites-e-features.md).
+Na `v1.1.0`, o `hmac_tag_b64u` do challenge vincula criptograficamente o `required_tier` exigido: submeter uma prova `hmac_nonce_v1` Tier 0 contra um challenge que exigiu `tier1_offline_attest` é recusado em modo fail-closed. Rotas de navegador na Hosted Login UI (`/t/{slug}/login`) gerenciam CSRF e BotDefense internamente no SSR.
 
 ## Tiers
 
@@ -100,4 +100,4 @@ Sem ticket válido, `enforce_bot_defense_gate` devolve `403` com código `BOT_AT
 
 Métrica: `iam_bot_defense_decisions_total{verdict="allow|elevate|block"}` em `:8462/metrics`.
 
-`IAM_BOT_TIER0_RPS_LIMIT` e `IAM_BOT_TIER2_TIMEOUT_MS` estão no template e não são lidos pelo Rust. Política de risco vive em `defense.risk_policies`.
+`IAM_BOT_TIER0_RPS_LIMIT` e `IAM_BOT_TIER2_TIMEOUT_MS` são lidos por `bins/iam-server/src/config.rs` e aplicados sobre a política de risco do tenant (`ConfiguredRiskPolicyAdapter`).

@@ -1,21 +1,21 @@
 ---
-title: "Modelo PostgreSQL: 7 schemas e 26 tabelas"
+title: "Modelo PostgreSQL: 7 schemas e 27 tabelas"
 slug: "modelo-postgresql-7-schemas"
 sidebar_position: 6
 category: "operacao-e-deploy"
 order: 6
-version: "1.0.0"
+version: "1.1.0"
 ---
 
-# Modelo PostgreSQL: 7 schemas e 26 tabelas
+# Modelo PostgreSQL: 7 schemas e 27 tabelas
 
-O Salus persiste em PostgreSQL 16 na porta `127.0.0.1:8469`. Há 7 schemas isolados e 26 tabelas, criados por `migrations/V1..V8`. Cada migration tem rollback em `migrations/rollback/`. O diagrama ER, planos `EXPLAIN` e tuning longo estão em [docs/database-model.md](../database-model.md). Este guia é o mapa operacional: o que existe, como conferir, e quais roles a `V8` cria.
+O Salus persiste em PostgreSQL 16 na porta `127.0.0.1:8469`. Há 7 schemas isolados e 27 tabelas, criados por `migrations/V1..V9`. Cada migration tem rollback em `migrations/rollback/`. O diagrama ER, planos `EXPLAIN` e tuning longo estão em [docs/database-model.md](../database-model.md). Este guia é o mapa operacional: o que existe, como conferir, e quais roles a `V8` cria.
 
 Não há FK nem `JOIN` entre schemas. Dentro de um schema, filhos referenciam `(tenant_id, parent_id)`.
 
 ## Schemas e tabelas
 
-| Migration | Schema | Tabelas |
+| Migration | Schema | Tabelas / Evoluções |
 | :--- | :--- | :--- |
 | `V1__kernel_outbox_and_inbox.sql` | `kernel` | `outbox_events`, `dlq_events`, `inbox_dedup` |
 | `V2__tenants_and_signing_keys.sql` | `tenants` | `tenants`, `client_apps`, `signing_keys` |
@@ -25,8 +25,9 @@ Não há FK nem `JOIN` entre schemas. Dentro de um schema, filhos referenciam `(
 | `V6__authz_zanzibar_schemas_and_tuples.sql` | `authz` | `authorization_schemas`, `tuples`, `tuple_changelog` |
 | `V7__audit_worm_hash_chain.sql` | `audit` | `events`, `worm_anchors` |
 | `V8__least_privilege_db_roles.sql` | roles | `sovereign_iam_server_role`, `sovereign_iam_worker_role`, `sovereign_iam_auditor_ro_role` |
+| `V9__auth2027_dpop_xwing_and_consent.sql` | `authn` / `tenants` | Tabela `authn.oidc_consents`, colunas `require_dpop` e `first_party_skip_consent`, `dpop_jkt`, `totp_last_used_step` e suítes X-Wing / RFC 10073 |
 
-Contagem: 3+3+3+7+5+3+2 = 26 tabelas.
+Contagem: 3+3+3+8+5+3+2 = 27 tabelas.
 
 `federation.identity_providers` tem `CHECK (auto_merge_by_email = FALSE)`. `audit.events` e `audit.worm_anchors` têm trigger `audit.prevent_worm_mutation()` contra `UPDATE`, `DELETE` e `TRUNCATE`.
 
@@ -80,7 +81,7 @@ Auditor recebe `SELECT` em `audit.events`, `audit.worm_anchors` e `tenants.signi
 
 O Compose define `statement_timeout=5000ms`, `idle_in_transaction_session_timeout=3000ms`, `lock_timeout=1500ms`, `password_encryption=scram-sha-256`.
 
-Variáveis `IAM_SERVER_DB_MAX_CONNS` e `IAM_WORKER_DB_MAX_CONNS` aparecem no template. O `main.rs` atual não as lê. Ver [instalacao-docker-compose-e-variaveis](instalacao-docker-compose-e-variaveis.md).
+As variáveis `IAM_SERVER_DB_MAX_CONNS`, `IAM_WORKER_DB_MAX_CONNS`, `IAM_DB_ACQUIRE_TIMEOUT_MS` e `IAM_DB_IDLE_TIMEOUT_SECS` são lidas por `config.rs` em ambos os binários (`20` e `8` por padrão). Ver [instalacao-docker-compose-e-variaveis](instalacao-docker-compose-e-variaveis.md).
 
 ## Consultas operacionais
 
@@ -118,6 +119,6 @@ DELETE FROM audit.events WHERE chain_seq = 1;
 ROLLBACK;
 ```
 
-## Backup
+## Backup e Restore
 
-`scripts/db-backup.sh` dumpa os 7 schemas. Ver [backup-restore-upgrade-e-rotacao](backup-restore-upgrade-e-rotacao.md). Restore automatizado está no [roadmap](roadmap-limites-e-features.md).
+`scripts/db-backup.sh` dumpa os 7 schemas e `scripts/db-restore.sh` executa restore fail-closed com validação dos 7 schemas e 4 triggers WORM. Ver [backup-restore-upgrade-e-rotacao](backup-restore-upgrade-e-rotacao.md).

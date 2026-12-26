@@ -111,7 +111,7 @@ No **Perfil 2**, o access token compacto (`~680 B`) atua como portador autentica
 ## 4. Física do Navegador, Passkeys COSE `-49` e Anti-Bot Acessível
 
 1. **Limite de Cookies `4.096 B` (`draft-ietf-httpbis-rfc6265bis-22`):**
-   Navegadores descartam cookies acima de `4.096 B` por atributo completo. O Salus jamais grava assinaturas `ML-DSA-65` (`4.412` chars Base64URL) em `Set-Cookie`: sessões web usam o cookie opaco Phantom `sovereign_iam_sid` (`256` bits CSPRNG, **`~135 B`** totais). Nas rotas de API BFF aplica-se `SameSite=Strict`, enquanto redirecionamentos top-level de SSO OIDC operam compatíveis com a semântica `SameSite=Lax` da `rfc6265bis-22`.
+   Navegadores descartam cookies acima de `4.096 B` por atributo completo. O Salus jamais grava assinaturas `ML-DSA-65` (`4.412` chars Base64URL) em `Set-Cookie`: sessões web usam o cookie opaco Phantom `sovereign_iam_sid` (`256` bits CSPRNG, **`~135 B`** totais) com `HttpOnly; [Secure;] SameSite=Lax` (compatível com redirecionamentos top-level de SSO OIDC na `rfc6265bis-22`, enquanto mutações da Hosted UI validam token CSRF assinado por HMAC).
 2. **Passkeys Pós-Quânticas WebAuthn COSE `-49` (`crates/bc-authn-oidc/src/application/passkey_cose.rs`):**
    O decodificador CBOR `decode_cose_passkey_pubkey` aceita tanto chaves clássicas `OKP` `Ed25519` (`kty = 1`, `alg = -8`, `crv = 6`, `32 B`) quanto chaves pós-quânticas `AKP` `ML-DSA-65` (`kty = 7`, `alg = -49`, prefixo CBOR canônico `a3 01 07 03 38 30 20 59 07 a0` seguido dos `1.952 B` da chave pública FIPS 204), além do bloqueio atômico anti-replay de TOTP via `authn.principals.totp_last_used_step` (**RFC 6238 §5.2**).
 3. **Acessibilidade WCAG 2.2 SC 3.3.8 AA e Privacy Pass vs. Device Attestation:**

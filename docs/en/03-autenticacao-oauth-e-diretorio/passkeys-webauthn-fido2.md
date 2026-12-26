@@ -4,14 +4,14 @@ slug: "passkeys-webauthn-fido2"
 sidebar_position: 2
 category: "autenticacao-oauth-e-diretorio"
 order: 2
-version: "1.0.0"
+version: "1.1.0"
 ---
 
 # WebAuthn FIDO2 Passkeys
 
-Passkeys live in `authn.passkey_credentials`. Registration requires a session. Authentication issues the same Phantom cookie as password login. Test `phantom_cookie_size_argon2_dummy_hash_and_passkey_anti_cloning` in `bc-authn-oidc` covers registration, authentication and clone refusal (`sign_count`).
+Passkeys live in `authn.passkey_credentials` (supporting COSE `alg: -8` `Ed25519` and post-quantum `alg: -49` `ML-DSA-65` `AKP` keys). Registration requires a session. Authentication issues the same Phantom cookie (`SameSite=Lax`) as password login. Test `phantom_cookie_size_argon2_dummy_hash_and_passkey_anti_cloning` in `bc-authn-oidc` covers registration, authentication, and clone refusal (`sign_count`).
 
-RP ID and origin come from `IAM_WEBAUTHN_RP_ID` (default `localhost`) and `IAM_WEBAUTHN_ORIGIN` (default `https://localhost:8460`). Point both at the public host. Without Hosted Login UI, the BFF drives `navigator.credentials`. Limit: [roadmap](../02-operacao-e-deploy/roadmap-limites-e-features.md).
+RP ID and origin come from `IAM_WEBAUTHN_RP_ID` (default `localhost`) and `IAM_WEBAUTHN_ORIGIN` (default `https://localhost:8460`). Point both at the public host. The built-in **Hosted Login UI** at `/t/{slug}/login` drives `navigator.credentials.get` directly in the browser, or a consumer BFF can call the JSON ceremonies below.
 
 ## Routes
 

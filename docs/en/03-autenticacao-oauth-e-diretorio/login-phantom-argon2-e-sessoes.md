@@ -4,25 +4,28 @@ slug: "login-phantom-argon2-e-sessoes"
 sidebar_position: 3
 category: "autenticacao-oauth-e-diretorio"
 order: 3
-version: "1.0.0"
+version: "1.1.0"
 ---
 
 # Phantom login, Argon2id and sessions
 
-Local login verifies the password with Argon2id and issues opaque cookie `sovereign_iam_sid`. The database stores only the SHA-256 hash in `authn.sessions`. The cookie is about 135 bytes, `HttpOnly; Secure; SameSite=Strict`.
+Local login verifies the password with Argon2id and issues opaque cookie `sovereign_iam_sid`. The database stores only the `SHA-256` hash in `authn.sessions`. The cookie is roughly 135 bytes with `HttpOnly; [Secure;] SameSite=Lax` (`Secure` is added automatically when `IAM_TLS_ENABLED=true` or `IAM_ISSUER_BASE_URL` starts with `https://`, supporting both local HTTP quickstart browser login and top-level OIDC SSO redirects).
 
-The Argon2id bulkhead uses `production_default()`: 8 slots, 64 MiB, max wait 250 ms. Overflow returns `429 RATE_LIMITED` with `Retry-After: 2`. Template `IAM_ARGON2_*` variables are not read. See [roadmap](../02-operacao-e-deploy/roadmap-limites-e-features.md).
+The Argon2id bulkhead reads `IAM_ARGON2_*` from `bins/iam-server/src/config.rs`, defaulting to 8 concurrent slots, 64 MiB (`65536` KiB), and a 250 ms max queue wait (`512 MiB` peak memory ceiling). Queue overflow returns `429 RATE_LIMITED` with `Retry-After: 2`.
 
-Self-service registration runs only if the tenant has `allow_self_registration`. Root bootstrap turns that flag on. Login and registration go through BotDefense.
+For browser applications, use the built-in **Hosted Login UI** at `/t/{slug}/login` (triggered automatically when redirecting a browser to `GET /t/{slug}/oauth2/authorize`). The JSON `/t/{slug}/authn/*` endpoints below serve headless workflows, CLIs, and custom BFFs.
+
+Self-service registration runs only when `allow_self_registration` is enabled on the tenant. Headless login and registration go through BotDefense.
 
 ## Routes
 
 | Method | Path | Auth |
 | :--- | :--- | :--- |
-| `POST` | `/t/{slug}/authn/register` | BotDefense; tenant with self-registration |
-| `POST` | `/t/{slug}/authn/login` | BotDefense |
-| `POST` | `/t/{slug}/authn/logout` | session |
-| `GET` | `/t/{slug}/authn/me` | session or Bearer with subject |
+| `GET\|POST` | `/t/{slug}/login` | Zero-CDN WCAG 2.1 AA SSR Hosted Login (built-in CSRF + BotDefense) |
+| `POST` | `/t/{slug}/authn/register` | BotDefense (`X-Bot-Attestation`); tenant with self-registration |
+| `POST` | `/t/{slug}/authn/login` | BotDefense (`X-Bot-Attestation`) |
+| `POST` | `/t/{slug}/authn/logout` | session or Bearer |
+| `GET` | `/t/{slug}/authn/me` | session, Bearer, or `DPoP` with subject |
 
 Password: 12 to 128 characters. Login lockout: 5 attempts in 900 s. Session TTL: tenant `session_ttl_seconds` (bootstrap uses 28800).
 
@@ -63,9 +66,9 @@ curl -fsS -c /tmp/salus-cookie.jar -X POST \
 
 Response: `principal_id`, `tenant_id`, `email`, `display_name`, `mfa_totp_enabled`, `amr`, `direct_roles`, `session.{session_id,issued_at,expires_at,transport_pqc_suite}`. `Set-Cookie` carries `sovereign_iam_sid`.
 
-`totp_code` is optional on the DTO. Use it only if the principal has TOTP enabled.
+`totp_code` is optional on the DTO and enforces atomic anti-replay (`totp_last_used_step`, RFC 6238 §5.2) when TOTP is enabled on the principal.
 
-On the HTTP template the `Secure` attribute stops a browser from storing the cookie. `curl -c` in HTTP lab works for the API. Web login needs TLS.
+Because `cookie_secure()` is transport-aware (`IAM_TLS_ENABLED` or `https://` `IAM_ISSUER_BASE_URL`), the cookie works both in a local browser against `http://127.0.0.1:8460` during quickstart evaluation and with mandatory `; Secure` over HTTPS in production.
 
 ## 3. Current session and logout
 

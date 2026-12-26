@@ -4,12 +4,12 @@ slug: "envelope-vault-master-seed-e-rotacao-de-chaves"
 sidebar_position: 3
 category: "criptografia-pos-quantica"
 order: 3
-version: "1.0.0"
+version: "1.1.0"
 ---
 
 # Envelope Vault, master seed e rotação de chaves
 
-Chaves privadas de tenant ficam seladas com envelope híbrido (`X25519 + ML-KEM-768` → `HKDF-SHA3-256` → `AES-256-GCM`) e AAD `tenant_id || purpose || record_id`. O adaptador `HttpKvVaultAdapter` fala HTTP KV v2 (HashiCorp Vault ou OpenBao) em `IAM_VAULT_URL` quando URL e token estão presentes. Sem os dois, o composition root usa `InMemorySecretStore`.
+Chaves privadas de tenant ficam seladas em `ENVELOPE_VERSION_V2` (**CFRG X-Wing** / `X25519 + ML-KEM-768` com **NIST SP 800-227 `MAL-BIND`** → `HKDF-SHA3-256` → `AES-256-GCM`) e AAD canônico `tenant_id || purpose || record_id`. Na `v1.1.0`, `IAM_VAULT_MODE` seleciona entre `http_kv_v2` (`HttpKvVaultAdapter` contra HashiCorp Vault ou OpenBao KV v2) e `local_sealed_file` (`LocalSealedVaultAdapter` standalone `0700`/`0600` sem Vault externo).
 
 O runbook Day-2 detalha AppRole, renovação de token e CBOM pós-rotação em [docs/runbook-sre.md](../runbook-sre.md). Rotação da master seed está no [roadmap](../02-operacao-e-deploy/roadmap-limites-e-features.md).
 
@@ -57,13 +57,11 @@ Com TLS desligado no template, use HTTP. Com TLS ligado, use `https://iam.exampl
 | `403` | `FORBIDDEN` | Sem escopo |
 | `404` | `NOT_FOUND` | Tenant inexistente |
 
-## Vault
+## Vault (`http_kv_v2` e `local_sealed_file`)
 
-Variáveis lidas: `IAM_VAULT_URL`, `IAM_VAULT_KEK_MOUNT` (default `sovereign-iam/pqc-kek`), `IAM_VAULT_TOKEN`, `IAM_VAULT_TIMEOUT_MS` (default 1500, clamp 200..5000). Compose exige `IAM_VAULT_TOKEN`.
+Variáveis lidas em `bins/iam-server/src/config.rs`: `IAM_VAULT_MODE` (`http_kv_v2` ou `local_sealed_file`), `IAM_LOCAL_VAULT_DIR`, `IAM_VAULT_URL`, `IAM_VAULT_KEK_MOUNT` (default `sovereign-iam/pqc-kek`), `IAM_VAULT_TOKEN`, `IAM_VAULT_CA_CERT_PATH`, `IAM_VAULT_TIMEOUT_MS` (default 1500, clamp 200..5000) e `IAM_LAN_ALLOWLIST_CIDR` (aplicada ao `SovereignLanClient`).
 
-`IAM_VAULT_CA_CERT_PATH` e `IAM_LAN_ALLOWLIST_CIDR` estão no template. O composition root atual instancia `SovereignLanClient` com allowlist vazia. Não assuma que a CIDR do `.env` já restringe o cliente HTTP do cofre.
-
-Renovação de token efêmero: emitir token novo no Vault, atualizar `.env`, recriar `iam-server` e `iam-worker`. Não misture essa troca com troca da master seed.
+Renovação de token efêmero em `http_kv_v2`: emitir token novo no Vault, atualizar `.env`, recriar `iam-server` e `iam-worker`. Não misture essa troca com troca da master seed.
 
 ```bash
 curl -fsS http://127.0.0.1:8460/ready | jq '{ready, vault_ok, postgres_ok}'

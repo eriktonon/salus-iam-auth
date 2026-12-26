@@ -4,14 +4,12 @@ slug: "tls-pqc-preflight-e-probes"
 sidebar_position: 2
 category: "operacao-e-deploy"
 order: 2
-version: "1.0.0"
+version: "1.1.0"
 ---
 
 # TLS PQC, preflight e probes
 
-TLS 1.3 com grupo `X25519MLKEM768` está implementado em `crates/kernel-pqc` (`rustls` + `aws-lc-rs`). O KAT de boot inclui o provider TLS. Isso prova o provider criptográfico. Não prova que o listener atual está em HTTPS.
-
-Limites desta release (TLS default off, health anunciando a suíte com TLS desligado, Compose sem volume de certificados) estão no [roadmap](roadmap-limites-e-features.md).
+TLS 1.3 com grupo `X25519MLKEM768` está implementado em `crates/kernel-pqc` (`rustls` + `aws-lc-rs`). Limites abertos de empacotamento (TLS default off nos templates locais e `docker-compose.yml` sem bind mount default de certificados) estão no [roadmap](roadmap-limites-e-features.md).
 
 ## Estado do template
 
@@ -23,7 +21,7 @@ Instâncias atuais no template local não negociam TLS. Um cliente HTTPS contra 
 
 `:8462` (`/metrics`, `/health`, `/ready` no loopback) sobe sempre em HTTP via `axum::serve`, mesmo com TLS ligado em `:8460`/`:8461`.
 
-`IAM_TLS_HYBRID_GROUP` e `IAM_TLS_MIN_VERSION` aparecem no template. Nenhum `.rs` as lê.
+`IAM_TLS_HYBRID_GROUP` e `IAM_TLS_MIN_VERSION` funcionam como constantes declarativas validadas por `deploy/preflight-check.sh` (o provider `rustls` fixa TLS 1.3 e prioriza `X25519MLKEM768` em código).
 
 ## Quando TLS PQC entra em operação
 
@@ -63,7 +61,7 @@ Handshake:
 openssl s_client -connect 127.0.0.1:8460 -tls1_3 -servername localhost </dev/null
 ```
 
-O cookie Phantom sai com `Secure`. Browser descarta esse cookie em `http://`. Login web real pede HTTPS.
+Com TLS ou `IAM_ISSUER_BASE_URL` `https://`, o cookie Phantom (`SameSite=Lax`) sai com `; Secure` obrigatório. Em HTTP local (`IAM_TLS_ENABLED=false` e `http://127.0.0.1:8460`), `cookie_secure()` omite `Secure` automaticamente para avaliação do quickstart.
 
 ## Preflight
 
@@ -91,7 +89,7 @@ O preflight lê `IAM_TLS_CERT_PATH` do arquivo `.env` no host. Esse path precisa
 
 `GET /health` (público) devolve `status`, `service` (`sovereign-iam`), `version`, `pqc_kat_verified` e `active_suites`. KAT falho vira `503`.
 
-Suítes anunciadas: `X25519MLKEM768`, `X25519+ML-KEM-768+AES-256-GCM`, `Ed25519+ML-DSA-65`, `SLH-DSA-SHAKE-128f`. A lista descreve suítes compiladas. Com TLS desligado, `:8460` continua HTTP.
+Suítes anunciadas em `active_suites`: `X25519+ML-KEM-768+AES-256-GCM`, `X-Wing-Draft11+AES-256-GCM`, `Ed25519+ML-DSA-65`, `MLDSA65-Ed25519-SHA512`, `SLH-DSA-SHAKE-128f` e `X25519MLKEM768` *(somente quando `IAM_TLS_ENABLED=true`)*.
 
 `GET /ready` devolve `ready`, `pqc_kat_verified`, `postgres_ok`, `vault_ok` e `outbox_lag_events`. O handler marca `ready` quando KAT, PostgreSQL e Vault estão ok. HTTP `503` quando `ready` é falso. `outbox_lag_events` entra no JSON e não derruba `ready` sozinho.
 

@@ -6,19 +6,19 @@
       "id": "visao-geral",
       "title": "Visão Geral e Arquitetura",
       "order": 1,
-      "description": "Salus IAM Auth como engine IAM central, IdP e PDP. Consumidores novos entram como RP e PEP."
+      "description": "Salus IAM Auth como engine IAM central, IdP e PDP com Hosted Login UI e portal /docs. Consumidores entram como RP e PEP."
     },
     {
       "id": "operacao-e-deploy",
       "title": "Operação e Deploy",
       "order": 2,
-      "description": "Quickstart em 60s com salus-cli, Hosted Login, Docker Compose, variáveis, backup/restore verificado, TLS PQC, preflight, hardening, alertas, PostgreSQL e roadmap honesto."
+      "description": "Quickstart em 60s com salus-cli, Hosted Login, Docker Compose, variáveis runtime, backup/restore verificado, TLS PQC, preflight, hardening, alertas, PostgreSQL (27 tabelas) e roadmap."
     },
     {
       "id": "autenticacao-oauth-e-diretorio",
       "title": "Autenticação, OAuth e Diretório",
       "order": 3,
-      "description": "OAuth 2.1, Passkeys, login Phantom, diretório admin, SCIM 2.0 e federação com anti-auto-merge."
+      "description": "OAuth 2.1, Hosted Login/Consent, UserInfo, Passkeys COSE -8/-49, login Phantom SameSite=Lax, diretório admin, SCIM 2.0 e federação anti-auto-merge."
     },
     {
       "id": "criptografia-pos-quantica",
@@ -30,50 +30,50 @@
       "id": "integracao-de-produtos",
       "title": "Integração de Produtos",
       "order": 5,
-      "description": "Contrato RP/PEP, OIDC clássico, S2S com iam-pqc-sdk, Zanzibar, Lastro (Go circl + Rust Agent DPoP), Wally West, Aegis e receitas SDK."
+      "description": "Cookbook em 5 minutos (Node.js, Python, Go e Rust), contrato RP/PEP, GitLab/Grafana/K8s, S2S DPoP PQC com iam-pqc-sdk, Zanzibar, Lastro, Wally West e Aegis."
     },
     {
       "id": "referencia-api-e-seguranca",
       "title": "Referência de API e Segurança",
       "order": 6,
-      "description": "Superfície HTTP/gRPC, probes, métricas e BotDefense."
+      "description": "Portal interativo /docs, payloads JSON e curl práticos, tabela de diagnóstico de erros em 10s, superfície HTTP/gRPC, métricas Prometheus e BotDefense."
     }
   ],
   "articles": [
     {
       "slug": "introducao-e-arquitetura",
       "title": "Introdução e Arquitetura do Salus IAM Auth",
-      "summary": "Monólito modular headless em Rust 2024 e PostgreSQL 16: crates, portas :8460..:8469, TLS no template e discovery por slug.",
+      "summary": "Monólito modular em Rust 2024 (16 crates/binários) e PostgreSQL 16 (27 tabelas V1..V9): Hosted Login UI, portal /docs, portas :8460..:8469 e discovery por slug.",
       "category": "visao-geral",
       "order": 1,
       "file": "01-visao-geral/introducao-e-arquitetura.md",
       "reading_minutes": 8,
-      "tags": ["arquitetura", "headless", "idp", "pdp", "v1.0.0"]
+      "tags": ["arquitetura", "auth-2027", "idp", "pdp", "v1.1.0"]
     },
     {
       "slug": "salus-engine-iam-central-para-produtos-novos",
       "title": "Salus como engine IAM central para produtos novos",
-      "summary": "Contrato mínimo: tenant, app confidential_web ou s2s_pqc_service, modalidade de token, verificação, Zanzibar com Zookie e BotDefense.",
+      "summary": "Contrato mínimo: salus bootstrap apply, Hosted Login UI, modalidades Auth 2027 e DPoP < 8 KB, verificação offline, Zanzibar com Zookie e BotDefense.",
       "category": "visao-geral",
       "order": 2,
       "file": "01-visao-geral/salus-engine-iam-central-para-produtos-novos.md",
       "reading_minutes": 9,
-      "tags": ["idp", "pdp", "rp", "pep", "contrato"]
+      "tags": ["idp", "pdp", "rp", "pep", "contrato", "v1.1.0"]
     },
     {
       "slug": "instalacao-docker-compose-e-variaveis",
       "title": "Instalação com Docker Compose e variáveis de ambiente",
-      "summary": "Preflight, .env fail-closed, tabela do que o runtime lê, bootstrap com slug do operador e probes HTTP no template local.",
+      "summary": "Preflight, .env fail-closed, modos http_kv_v2 e local_sealed_file, tabela completa de variáveis lidas por config.rs, bootstrap e probes.",
       "category": "operacao-e-deploy",
       "order": 1,
       "file": "02-operacao-e-deploy/instalacao-docker-compose-e-variaveis.md",
       "reading_minutes": 12,
-      "tags": ["docker-compose", "env", "bootstrap", "preflight"]
+      "tags": ["docker-compose", "env", "bootstrap", "preflight", "v1.1.0"]
     },
     {
       "slug": "tls-pqc-preflight-e-probes",
       "title": "TLS PQC, preflight e probes",
-      "summary": "IAM_TLS_ENABLED=false no template. TLS 1.3 X25519MLKEM768 quando a flag e os certificados estão ativos. Compose sem volume de certs. /health e /ready.",
+      "summary": "TLS 1.3 X25519MLKEM768 sob IAM_TLS_ENABLED=true, cookie SameSite=Lax sensível ao transporte, active_suites dinâmico, /health e /ready.",
       "category": "operacao-e-deploy",
       "order": 2,
       "file": "02-operacao-e-deploy/tls-pqc-preflight-e-probes.md",
@@ -83,12 +83,12 @@
     {
       "slug": "backup-restore-upgrade-e-rotacao",
       "title": "Backup, restore, upgrade e rotação",
-      "summary": "db-backup.sh com dump e verificação. Restore por pg_restore manual. Rotação de chaves de tenant. Master seed sem reencrypt.",
+      "summary": "db-backup.sh com manifesto SHA-256, restore transacional fail-closed via db-restore.sh (7 schemas + 4 triggers WORM) e rotação de chaves de tenant.",
       "category": "operacao-e-deploy",
       "order": 3,
       "file": "02-operacao-e-deploy/backup-restore-upgrade-e-rotacao.md",
       "reading_minutes": 10,
-      "tags": ["backup", "restore", "upgrade", "rotacao"]
+      "tags": ["backup", "restore", "upgrade", "rotacao", "v1.1.0"]
     },
     {
       "slug": "hardening-container-preflight-e-dockerfile",
@@ -103,27 +103,27 @@
     {
       "slug": "alertas-prometheus-e-playbooks",
       "title": "Alertas Prometheus e playbooks",
-      "summary": "Métricas em :8462, 11 regras de deploy/prometheus-alerts.yml e playbooks mínimos. Séries ausentes no renderer atual.",
+      "summary": "Todas as 14 séries Prometheus em 127.0.0.1:8462/metrics cobrindo as 11 regras de deploy/prometheus-alerts.yml e playbooks operacionais.",
       "category": "operacao-e-deploy",
       "order": 5,
       "file": "02-operacao-e-deploy/alertas-prometheus-e-playbooks.md",
       "reading_minutes": 10,
-      "tags": ["prometheus", "metrics", "alertas", "playbooks"]
+      "tags": ["prometheus", "metrics", "alertas", "playbooks", "v1.1.0"]
     },
     {
       "slug": "modelo-postgresql-7-schemas",
-      "title": "Modelo PostgreSQL: 7 schemas e 26 tabelas",
-      "summary": "Mapa V1..V8, 26 tabelas, roles least-privilege da V8 e consultas operacionais. ER longo em database-model.md.",
+      "title": "Modelo PostgreSQL: 7 schemas e 27 tabelas",
+      "summary": "Mapa V1..V9, 27 tabelas (incluindo authn.oidc_consents), roles least-privilege da V8, pools SQLx configuráveis e consultas operacionais.",
       "category": "operacao-e-deploy",
       "order": 6,
       "file": "02-operacao-e-deploy/modelo-postgresql-7-schemas.md",
       "reading_minutes": 8,
-      "tags": ["postgresql", "schemas", "v8", "roles"]
+      "tags": ["postgresql", "schemas", "v9", "roles", "v1.1.0"]
     },
     {
       "slug": "roadmap-limites-e-features",
       "title": "Roadmap, limites e features ainda não suportadas",
-      "summary": "Inventário único do que a v1.1.0 encerrou (Hosted Login, salus-cli, db-restore.sh, Auth 2027 PQC/DPoP) e do que permanece aberto (TLS default off, S3 WORM, redirect federado, HSM).",
+      "summary": "Inventário do que a v1.1.0 entregou (portal /docs, Hosted Login, salus-cli, db-restore.sh, Auth 2027 PQC/DPoP) e do que segue aberto (S3 WORM, redirect federado, Admin SPA, HSM).",
       "category": "operacao-e-deploy",
       "order": 7,
       "file": "02-operacao-e-deploy/roadmap-limites-e-features.md",
@@ -143,32 +143,32 @@
     {
       "slug": "oauth21-par-pkce-refresh-e-introspect",
       "title": "OAuth 2.1: PAR, PKCE, refresh e introspect",
-      "summary": "PAR, PKCE S256, authorize com sessão Phantom, token, refresh single-use, introspect e revoke.",
+      "summary": "PAR, PKCE S256, authorize com redirect para Hosted Login, client_secret_basic, /oauth2/userinfo, refresh single-use, introspect e revoke.",
       "category": "autenticacao-oauth-e-diretorio",
       "order": 1,
       "file": "03-autenticacao-oauth-e-diretorio/oauth21-par-pkce-refresh-e-introspect.md",
       "reading_minutes": 10,
-      "tags": ["oauth21", "par", "pkce", "refresh", "introspect"]
+      "tags": ["oauth21", "par", "pkce", "userinfo", "refresh", "introspect"]
     },
     {
       "slug": "passkeys-webauthn-fido2",
       "title": "Passkeys WebAuthn FIDO2",
-      "summary": "Cerimônia de registro e autenticação Passkey, cookie Phantom e recusa de clone por sign_count.",
+      "summary": "Cerimônia de registro e autenticação Passkey (COSE -8 Ed25519 e -49 ML-DSA-65), Hosted Login UI, cookie Phantom SameSite=Lax e anti-clonagem sign_count.",
       "category": "autenticacao-oauth-e-diretorio",
       "order": 2,
       "file": "03-autenticacao-oauth-e-diretorio/passkeys-webauthn-fido2.md",
       "reading_minutes": 8,
-      "tags": ["passkeys", "webauthn", "fido2"]
+      "tags": ["passkeys", "webauthn", "fido2", "cose-49"]
     },
     {
       "slug": "login-phantom-argon2-e-sessoes",
       "title": "Login Phantom, Argon2id e sessões",
-      "summary": "BotDefense, login Argon2id, cookie sovereign_iam_sid, /authn/me, logout e registro self-service.",
+      "summary": "Hosted Login UI vs login headless com BotDefense, bulkhead Argon2id (IAM_ARGON2_*), cookie sovereign_iam_sid SameSite=Lax, TOTP atômico, /authn/me e logout.",
       "category": "autenticacao-oauth-e-diretorio",
       "order": 3,
       "file": "03-autenticacao-oauth-e-diretorio/login-phantom-argon2-e-sessoes.md",
       "reading_minutes": 9,
-      "tags": ["login", "phantom", "argon2", "sessao"]
+      "tags": ["login", "phantom", "argon2", "sessao", "samesite-lax"]
     },
     {
       "slug": "diretorio-usuarios-admin",
@@ -203,37 +203,37 @@
     {
       "slug": "kats-cbom-suites-e-health",
       "title": "KATs, CBOM, suítes e health",
-      "summary": "verify_nist_kats no boot, pqc_kat_verified, suítes ativas, GET /api/v1/pqc/cbom. Roundtrip interno, não ACVP.",
+      "summary": "KATs determinísticos SHA3-256 no boot (zero OS-random), X-Wing, RFC 10073, active_suites sensível a TLS e CycloneDX 1.6 CBOM.",
       "category": "criptografia-pos-quantica",
       "order": 1,
       "file": "04-criptografia-pos-quantica/kats-cbom-suites-e-health.md",
       "reading_minutes": 7,
-      "tags": ["kat", "cbom", "health", "fips"]
+      "tags": ["kat", "cbom", "health", "fips", "v1.1.0"]
     },
     {
       "slug": "split-token-phantom-eddsa-hibrido",
-      "title": "Split-Token: Phantom, EdDSA e híbrido PQC",
-      "summary": "Três modalidades: cookie Phantom, JWT EdDSA de 3 partes e token composto Ed25519+ML-DSA-65 de 4 partes.",
+      "title": "Split-Token: Phantom, EdDSA, RFC 10073 / AKP e DPoP PQC",
+      "summary": "Quatro modalidades: cookie Phantom SameSite=Lax, JWS Ed25519/EdDSA de 3 partes, JWS PQC RFC 10073 / AKP de 3 partes e DPoP < 8 KB (mais 4 partes legado).",
       "category": "criptografia-pos-quantica",
       "order": 2,
       "file": "04-criptografia-pos-quantica/split-token-phantom-eddsa-hibrido.md",
       "reading_minutes": 8,
-      "tags": ["split-token", "phantom", "eddsa", "ml-dsa-65"]
+      "tags": ["split-token", "phantom", "eddsa", "rfc10073", "dpop", "ml-dsa-65"]
     },
     {
       "slug": "envelope-vault-master-seed-e-rotacao-de-chaves",
       "title": "Envelope Vault, master seed e rotação de chaves",
-      "summary": "HttpKvVaultAdapter, IAM_PQC_MASTER_SEED_HEX e POST keys:rotate. Rotação da master seed fica no roadmap.",
+      "summary": "ENVELOPE_VERSION_V2 (X-Wing MAL-BIND), HttpKvVaultAdapter, LocalSealedVaultAdapter, IAM_PQC_MASTER_SEED_HEX e POST keys:rotate.",
       "category": "criptografia-pos-quantica",
       "order": 3,
       "file": "04-criptografia-pos-quantica/envelope-vault-master-seed-e-rotacao-de-chaves.md",
       "reading_minutes": 8,
-      "tags": ["vault", "master-seed", "keys-rotate"]
+      "tags": ["vault", "x-wing", "local-vault", "master-seed", "keys-rotate"]
     },
     {
       "slug": "worm-hash-chain-e-slh-dsa",
       "title": "WORM, hash chain e SLH-DSA",
-      "summary": "Cadeia SHA3-256 em audit.events, âncoras SLH-DSA no iam-worker. Exportação S3 Object Lock é roadmap.",
+      "summary": "Cadeia SHA3-256 em audit.events, âncoras SLH-DSA no iam-worker (IAM_WORM_ANCHOR_*) e validação de triggers no db-restore.sh.",
       "category": "criptografia-pos-quantica",
       "order": 4,
       "file": "04-criptografia-pos-quantica/worm-hash-chain-e-slh-dsa.md",
@@ -261,34 +261,44 @@
       "tags": ["auth-2027", "x-wing", "rfc10073", "rfc9964", "dpop", "v1.1.0"]
     },
     {
+      "slug": "plugar-salus-em-5-minutos-nodejs-python-go-rust",
+      "title": "Plugar o Salus em 5 Minutos: Node.js, Python, Go e Rust",
+      "summary": "Cookbook plug-and-play: mapa em 30s, salus bootstrap apply em 1 comando e receitas completas copy-paste para Node.js/Next.js, Python/FastAPI, Go (circl ML-DSA-65 DPoP 28,4 µs) e Rust/Axum.",
+      "category": "integracao-de-produtos",
+      "order": 0,
+      "file": "05-integracao-de-produtos/plugar-salus-em-5-minutos-nodejs-python-go-rust.md",
+      "reading_minutes": 12,
+      "tags": ["quickstart-dev", "nodejs", "python", "go", "rust", "oidc", "dpop", "zanzibar", "v1.1.0"]
+    },
+    {
       "slug": "contrato-consumidor-rp-e-pep",
       "title": "Contrato do consumidor RP e PEP",
-      "summary": "Discovery por slug, três credenciais, verificação offline, AuthZ com Zookie e proibições do consumidor.",
+      "summary": "Discovery por slug, Hosted Login/Consent, modalidades Auth 2027 e DPoP < 8 KB, verificação offline, Zanzibar Zookie e proibições do consumidor.",
       "category": "integracao-de-produtos",
       "order": 1,
       "file": "05-integracao-de-produtos/contrato-consumidor-rp-e-pep.md",
       "reading_minutes": 8,
-      "tags": ["rp", "pep", "contrato", "discovery"]
+      "tags": ["rp", "pep", "contrato", "discovery", "v1.1.0"]
     },
     {
       "slug": "oidc-relying-parties-gitlab-grafana-k8s",
       "title": "Relying Parties OIDC: GitLab, Grafana e Kubernetes",
-      "summary": "JWT EdDSA de 3 partes, JWKS OKP Ed25519, PAR e PKCE S256. Hosted Login UI continua roadmap.",
+      "summary": "Login no navegador pronto via Hosted Login UI, client_secret_basic, /oauth2/userinfo, JWS Ed25519/EdDSA de 3 partes e PKCE S256.",
       "category": "integracao-de-produtos",
       "order": 2,
       "file": "05-integracao-de-produtos/oidc-relying-parties-gitlab-grafana-k8s.md",
       "reading_minutes": 9,
-      "tags": ["oidc", "gitlab", "grafana", "kubernetes"]
+      "tags": ["oidc", "gitlab", "grafana", "kubernetes", "hosted-login", "v1.1.0"]
     },
     {
       "slug": "s2s-iam-pqc-sdk-rfc8693-e-zanzibar",
-      "title": "S2S com iam-pqc-sdk, RFC 8693 e Zanzibar",
-      "summary": "Token Exchange híbrido, verificação offline Zero-DB e Check REST ou gRPC com X-Authz-Zookie.",
+      "title": "S2S com iam-pqc-sdk, RFC 8693, DPoP Pós-Quântico e Zanzibar",
+      "summary": "JWS 3 partes RFC 10073 / AKP, Perfis 1 e 2 DPoP < 8 KB, verify_pqc_access_token + verify_dpop_proof Zero-DB e Check REST/gRPC com X-Authz-Zookie.",
       "category": "integracao-de-produtos",
       "order": 3,
       "file": "05-integracao-de-produtos/s2s-iam-pqc-sdk-rfc8693-e-zanzibar.md",
       "reading_minutes": 9,
-      "tags": ["s2s", "rfc8693", "iam-pqc-sdk", "zanzibar"]
+      "tags": ["s2s", "rfc8693", "dpop", "rfc10073", "iam-pqc-sdk", "zanzibar"]
     },
     {
       "slug": "zanzibar-schema-tuples-check-e-zookie",
@@ -313,32 +323,42 @@
     {
       "slug": "receitas-sdk-bff-oidc-s2s-botdefense",
       "title": "Receitas SDK: BFF, OIDC, S2S e BotDefense",
-      "summary": "Índice das quatro receitas do guia SDK, com passos mínimos e links para os guias desta árvore.",
+      "summary": "Índice operacional das quatro receitas de integração v1.1.0 (Hosted Login/BFF, RPs OIDC, S2S DPoP PQC e BotDefense) e atalhos para o cookbook poliglota.",
       "category": "integracao-de-produtos",
       "order": 6,
       "file": "05-integracao-de-produtos/receitas-sdk-bff-oidc-s2s-botdefense.md",
       "reading_minutes": 7,
-      "tags": ["sdk", "bff", "oidc", "s2s", "botdefense"]
+      "tags": ["sdk", "bff", "oidc", "s2s", "dpop", "botdefense"]
+    },
+    {
+      "slug": "referencia-pratica-api-payloads-e-erros",
+      "title": "Referência Prática da API: Payloads, Fluxos e Diagnóstico de Erros",
+      "summary": "Guia completo para desenvolvedores: portal /docs, cola de headers Auth, curl + JSON para todos os fluxos OAuth 2.1/DPoP/Zanzibar/SCIM e tabela de diagnóstico de erros em 10 segundos.",
+      "category": "referencia-api-e-seguranca",
+      "order": 0,
+      "file": "06-referencia-api-e-seguranca/referencia-pratica-api-payloads-e-erros.md",
+      "reading_minutes": 14,
+      "tags": ["api-reference", "openapi", "curl", "payloads", "troubleshooting", "dpop", "v1.1.0"]
     },
     {
       "slug": "contrato-http-grpc-probes-e-metricas",
       "title": "Contrato HTTP, gRPC, probes e métricas",
-      "summary": "Mapa de rotas real de handlers/mod.rs, AuthzService :8461 e /metrics em 127.0.0.1:8462.",
+      "summary": "Mapa completo de rotas (:8460 incluindo /docs, /openapi.yaml, /login, /consent e /oauth2/userinfo), gRPC AuthzService (:8461) e as 14 séries Prometheus (:8462).",
       "category": "referencia-api-e-seguranca",
       "order": 1,
       "file": "06-referencia-api-e-seguranca/contrato-http-grpc-probes-e-metricas.md",
       "reading_minutes": 10,
-      "tags": ["http", "grpc", "metrics", "openapi"]
+      "tags": ["http", "grpc", "metrics", "openapi", "docs-portal", "v1.1.0"]
     },
     {
       "slug": "botdefense-tiers-e-attestacao",
       "title": "BotDefense: tiers e atestação",
-      "summary": "Challenge HMAC, tiers 0/1/2, ticket single-use X-Bot-Attestation e gap de required_tier no verify.",
+      "summary": "Challenge HMAC com binding criptográfico de required_tier, tiers 0/1/2, ticket single-use X-Bot-Attestation e integração transparente na Hosted Login UI.",
       "category": "referencia-api-e-seguranca",
       "order": 2,
       "file": "06-referencia-api-e-seguranca/botdefense-tiers-e-attestacao.md",
       "reading_minutes": 8,
-      "tags": ["botdefense", "tiers", "attestacao"]
+      "tags": ["botdefense", "tiers", "attestacao", "v1.1.0"]
     }
   ]
 }

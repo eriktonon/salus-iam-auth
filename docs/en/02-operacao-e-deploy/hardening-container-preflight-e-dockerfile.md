@@ -4,7 +4,7 @@ slug: "hardening-container-preflight-e-dockerfile"
 sidebar_position: 4
 category: "operacao-e-deploy"
 order: 4
-version: "1.0.0"
+version: "1.1.0"
 ---
 
 # Container hardening, preflight and Dockerfile
@@ -25,8 +25,8 @@ Multi-stage build:
 6. `ENTRYPOINT` is `tini` plus the binary. `USER 10001:10001`.
 
 ```bash
-docker build --target iam-server -t salus-iam-auth/iam-server:1.0.0 .
-docker build --target iam-worker -t salus-iam-auth/iam-worker:1.0.0 .
+docker build --target iam-server -t salus-iam-auth/iam-server:1.1.0 .
+docker build --target iam-worker -t salus-iam-auth/iam-worker:1.1.0 .
 ```
 
 The `iam-server` image healthcheck queries `/health` over HTTP or HTTPS according to `IAM_TLS_ENABLED` and requires `pqc_kat_verified`. The `iam-worker` image healthcheck tries `/health` on the internal port; if the port is not listening, it falls back to process presence.

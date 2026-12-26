@@ -16,13 +16,13 @@ Salus IAM Auth operates as the central Identity Provider (IdP) and Policy Decisi
 | Database | PostgreSQL `16` (`:8469`, 7 isolated schemas, 27 tables, `V1..V9` + rollbacks, zero cross-schema foreign keys or `JOIN`s) |
 | Post-Quantum Cryptography | NIST FIPS 203 (`ML-KEM-768/1024`) + **CFRG X-Wing** + **NIST SP 800-227 `MAL-BIND` v2**, FIPS 204 (`ML-DSA-65`, `fips204 0.5.2`) + **RFC 10073** (`id-MLDSA65-Ed25519-SHA512`) + **RFC 9964 `AKP`**, FIPS 205 (`SLH-DSA-SHAKE-128f`), TLS 1.3 `X25519MLKEM768` (`rustls` + `aws-lc-rs`) |
 | Classical & Sender-Constrained | `ed25519-dalek 3.0.0` (**RFC 9864 `Ed25519`**), `x25519-dalek 3.0.0`, **RFC 9449 DPoP** (`< 8,192 B` header budget), COSE `-49` Passkey verification, `AES-256-GCM`, `Argon2id` (`64 MiB`, `t=3`, `p=1`), `Zeroizing<T>` |
-| Runtime Footprint | Modular monolith (`:8460` HTTPS REST/OIDC/SCIM + Hosted Login UI, `:8461` HTTP/2 gRPC AuthZ, `127.0.0.1:8462` `/metrics`) + `salus-cli` |
+| Runtime Footprint | Modular monolith (`:8460` HTTPS REST/OIDC/SCIM + Hosted Login UI + `/docs` Interactive Portal, `:8461` HTTP/2 gRPC AuthZ, `127.0.0.1:8462` `/metrics`) + `salus-cli` |
 
 ### Implementation Status
 
 | Capability | Status | Reference |
 |---|---|---|
-| ✅ OpenAPI 3.1 Contract (`42` paths), gRPC AuthZ v1 Protobuf, and Architecture Spine (`AD-01..AD-14`) | Implemented (`v1.1.0`) | [docs/contracts/openapi-v1.yaml](docs/contracts/openapi-v1.yaml) |
+| ✅ Built-In Zero-CDN Interactive API Portal (`GET /docs`), Live OpenAPI 3.1 (`GET /openapi.yaml`, `48` paths), gRPC AuthZ v1 Protobuf & Spine (`AD-01..AD-14`) | Implemented (`v1.1.0`) | [docs/contracts/openapi-v1.yaml](docs/contracts/openapi-v1.yaml) |
 | ✅ Auth 2027 PQC Core: CFRG X-Wing, NIST SP 800-227 `MAL-BIND` v2, RFC 10073, RFC 9964 `AKP`, RFC 9864 `Ed25519`, pinned `SHA3-256` KATs | Implemented (`v1.1.0`) | [docs/en/04-criptografia-pos-quantica/padrao-auth-2027-xwing-rfc10073-e-dpop.md](docs/en/04-criptografia-pos-quantica/padrao-auth-2027-xwing-rfc10073-e-dpop.md) |
 | ✅ Post-Quantum Sender-Constrained OAuth 2.1: RFC 9449 DPoP (`PAR -> Code -> Refresh -> cnf.jkt`) & `< 8,192 B` HTTP Header Budget | Implemented (`v1.1.0`) | [crates/iam-pqc-sdk/src/application/dpop_verifier.rs](crates/iam-pqc-sdk/src/application/dpop_verifier.rs) |
 | ✅ Zero-CDN WCAG 2.1 AA Hosted Login & OIDC Consent UI (`/t/{slug}/login`, `/t/{slug}/oauth2/authorize`, `authn.oidc_consents`, COSE `-49` Passkeys, atomic TOTP) | Implemented (`v1.1.0`) | [docs/en/02-operacao-e-deploy/quickstart-60s-salus-cli-e-hosted-login.md](docs/en/02-operacao-e-deploy/quickstart-60s-salus-cli-e-hosted-login.md) |
@@ -42,7 +42,7 @@ Salus coordinates credential wire formats across four channel-matched modalities
 
 | Credential Modality | Target Consumer | Wire Format & Size | Verification Path |
 |---|---|---|---|
-| **1. Phantom Session Cookie** | Hosted Login UI, Web SPAs, and Mobile BFFs | Opaque 256-bit CSPRNG token (`43` Base64URL chars, `~135 B` in `Set-Cookie: sovereign_iam_sid`, `HttpOnly; Secure; SameSite=Strict`) | `SHA-256` lookup in `authn.sessions` (`Index Only Scan`, `< 0.1 ms`) |
+| **1. Phantom Session Cookie** | Hosted Login UI, Web SPAs, and Mobile BFFs | Opaque 256-bit CSPRNG token (`43` Base64URL chars, `~135 B` in `Set-Cookie: sovereign_iam_sid`, `HttpOnly; [Secure;] SameSite=Lax`) | `SHA-256` lookup in `authn.sessions` (`Index Only Scan`, `< 0.1 ms`) |
 | **2. Classical / Compact `at+jwt`** | Standard OIDC RPs (GitLab, Grafana, K8s, Lastro Web) & PQC DPoP bearers | 3-part JWS (`alg: "Ed25519"` RFC 9864 or `"EdDSA"`, `~620..680 B`, optionally carrying post-quantum `cnf.jkt`) | `GET /t/{slug}/.well-known/jwks.json` (`OKP` `Ed25519`) |
 | **3. Auth 2027 PQC JWS (3-part)** | S2S microservices, CI runners, and AI agents (RFC 9068 `at+jwt`) | 3-part non-separable **RFC 10073** `MLDSA65-Ed25519-SHA512` (`3,373 B` sig over `SHA-512` `M'` with isolated `Ed25519` subkey) or **RFC 9964 `AKP`** `ML-DSA-65` (`~4.9..5.1 KB`, TTL `60..900 s`) | Offline Zero-DB (`< 0.25 ms` Rust `iam-pqc-sdk` / `28.4 µs` pure Go `circl`) via `/.well-known/pqc-jwks.json` (`akp_keys`) |
 | **4. Sender-Constrained DPoP** | Zero-Trust S2S & autonomous agents (`require_dpop = true`) | RFC 10073 `at+jwt` + `Ed25519` `DPoP` (`~5.6 KB` `< 8,192 B`), or Compact `~680 B` `at+jwt` (`cnf.jkt`) + `ML-DSA-65` `AKP` `DPoP` (`~7,265 B` 1x crypto material) | `iam_pqc_sdk::verify_dpop_proof` / Go `salus.DPoPVerifier` (`jkt == cnf.jkt`, `ath`, single-use `jti`) |
@@ -207,6 +207,19 @@ salus kat-bench --iterations 200 | jq .
 
 ---
 
+## Plug Into Your Product in 5 Minutes & Live Interactive API Docs (`http://127.0.0.1:8460/docs`)
+
+Once `iam-server` is running, explore every endpoint, auth header, and copy-paste `curl` payload directly in your browser — with zero external CDNs:
+
+| Resource | URL / Guide | What You Get |
+|---|---|---|
+| **Interactive API Portal (Zero-CDN HTML5)** | `http://127.0.0.1:8460/docs` (`?lang=en` / `?lang=pt`) | Searchable WCAG 2.1 AA in-server API explorer, polyglot snippets, and `curl` builder (`CSP: default-src 'none'` + per-request 128-bit nonce). |
+| **Live OpenAPI 3.1 Specification** | `http://127.0.0.1:8460/openapi.yaml` (alias `/api/v1/openapi.yaml`) | Machine-readable OpenAPI 3.1 YAML (`48` paths, `66` schemas) ready to import into Bruno, Insomnia, Postman, or codegen. |
+| **5-Minute Plug-and-Play Developer Cookbook** | **[Plug Salus in 5 Minutes (Node.js, Python, Go, Rust)](docs/en/05-integracao-de-produtos/plugar-salus-em-5-minutos-nodejs-python-go-rust.md)** | 1-command `salus bootstrap apply` + runnable recipes for **Node.js/Next.js (`jose`)**, **Python/FastAPI (`authlib` + `PyJWT`)**, **Go (`go-oidc` + `cloudflare/circl` `28.4 µs` `ML-DSA-65` `DPoP`)**, and **Rust/Axum (`iam-pqc-sdk`)**. |
+| **Practical API Reference & Error Troubleshooting** | **[Practical API Payloads & 10-Second Troubleshooting](docs/en/06-referencia-api-e-seguranca/referencia-pratica-api-payloads-e-erros.md)** | Auth header cheat-sheet, Request/Response JSON for all 4 OAuth 2.1 grants, `< 8 KB` DPoP profiles, Zanzibar, SCIM 2.0, and *"Error -> Cause -> Fix in 10s"*. |
+
+---
+
 ## Production Deployment (`HttpKvVaultAdapter` + TLS 1.3 `X25519MLKEM768` + Verified DR)
 
 For production deployments using `docker-compose.yml` (`IAM_VAULT_MODE=http_kv_v2` against HashiCorp Vault or OpenBao KV v2, `deploy/preflight-check.sh`, and native TLS 1.3 `X25519MLKEM768`):
@@ -296,7 +309,7 @@ salus-iam-auth/
 ├── deploy/                               # preflight-check.sh & prometheus-alerts.yml (11 SLO/security rules)
 ├── scripts/                              # db-backup.sh & fail-closed db-restore.sh (7 schemas + 4 WORM triggers)
 ├── CHANGELOG.md                          # Keep a Changelog release history (v1.0.0 .. v1.1.0)
-└── docs/                                 # OpenAPI 3.1 / Protobuf contracts + 30 guides in docs/ (PT) & docs/en/ (EN)
+└── docs/                                 # OpenAPI 3.1 / Protobuf contracts + 32 guides in docs/ (PT) & docs/en/ (EN)
 ```
 
 | Crate / Binary | Layer | PostgreSQL Schema | Single Responsibility |
@@ -314,7 +327,7 @@ salus-iam-auth/
 | `bc-federation-scim` | Bounded Context | `federation` | Upstream IdP connectors (anti-auto-merge enforced) and atomic SCIM 2.0 provisioning/offboarding |
 | `bc-authz-zanzibar` | Bounded Context | `authz` | Static DAG schema compiler, `O(1)` RBAC fast-path, memoized `Bounded-BFS` ReBAC (`max_depth = 10`), ABAC caveats, and monotonic `Zookie` |
 | `bc-audit-worm` | Bounded Context | `audit` | Append-only `SHA3-256` hash-chained ledger, Merkle batch builder, and `SLH-DSA-SHAKE-128f` WORM anchors |
-| `iam-server` | Composition Root | *(via `bc-*`)* | Binary serving `:8460` HTTPS REST/OIDC/SCIM/Hosted UI, `:8461` gRPC `AuthzService`, and `127.0.0.1:8462` `/metrics` |
+| `iam-server` | Composition Root | *(via `bc-*`)* | Binary serving `:8460` HTTPS REST/OIDC/SCIM/Hosted UI/`/docs`, `:8461` gRPC `AuthzService`, and `127.0.0.1:8462` `/metrics` |
 | `iam-worker` | Composition Root | *(via `kernel`/`bc-*`)* | Background daemon draining `kernel.outbox_events` and sealing `SLH-DSA` WORM audit batches |
 | `salus-cli` (`salus`) | Operational CLI | *(HTTP / SDK)* | `< 60 s` `quickstart init`, declarative `bootstrap apply`, `dpop proof`, `token exchange --dpop`, `verify`, and `kat-bench` |
 
@@ -340,18 +353,18 @@ See [.env.example](.env.example) for the full template.
 
 ---
 
-## Documentation (`30` Bilingual Operational & Scientific Guides)
+## Documentation (`32` Bilingual Operational & Scientific Guides)
 
 Portuguese guides live in `docs/` ([docs/manifest.json](docs/manifest.json)) and English guides live in `docs/en/` ([docs/en/manifest.json](docs/en/manifest.json)) with 1:1 matching slugs (`version: "1.1.0"`). Open limits and roadmap items are consolidated exclusively in [docs/en/02-operacao-e-deploy/roadmap-limites-e-features.md](docs/en/02-operacao-e-deploy/roadmap-limites-e-features.md).
 
 | Track | Guides in `docs/en/` |
 | :--- | :--- |
 | **1. Overview & Architecture** | [Introduction & Architecture](docs/en/01-visao-geral/introducao-e-arquitetura.md) · [Salus as the central IAM engine](docs/en/01-visao-geral/salus-engine-iam-central-para-produtos-novos.md) |
-| **2. Operations & Deployment** | **[60-Second Quickstart (`salus-cli` & Hosted Login)](docs/en/02-operacao-e-deploy/quickstart-60s-salus-cli-e-hosted-login.md)** · [Docker Compose & Variables](docs/en/02-operacao-e-deploy/instalacao-docker-compose-e-variaveis.md) · [PQC TLS, preflight and probes](docs/en/02-operacao-e-deploy/tls-pqc-preflight-e-probes.md) · [Backup, restore, upgrade and rotation](docs/en/02-operacao-e-deploy/backup-restore-upgrade-e-rotacao.md) · [Hardening, preflight and Dockerfile](docs/en/02-operacao-e-deploy/hardening-container-preflight-e-dockerfile.md) · [Prometheus alerts and playbooks](docs/en/02-operacao-e-deploy/alertas-prometheus-e-playbooks.md) · [PostgreSQL 7 schemas](docs/en/02-operacao-e-deploy/modelo-postgresql-7-schemas.md) · [Roadmap, limits and features](docs/en/02-operacao-e-deploy/roadmap-limites-e-features.md) |
+| **2. Operations & Deployment** | **[60-Second Quickstart (`salus-cli` & Hosted Login)](docs/en/02-operacao-e-deploy/quickstart-60s-salus-cli-e-hosted-login.md)** · [Docker Compose & Variables](docs/en/02-operacao-e-deploy/instalacao-docker-compose-e-variaveis.md) · [PQC TLS, preflight and probes](docs/en/02-operacao-e-deploy/tls-pqc-preflight-e-probes.md) · [Backup, restore, upgrade and rotation](docs/en/02-operacao-e-deploy/backup-restore-upgrade-e-rotacao.md) · [Hardening, preflight and Dockerfile](docs/en/02-operacao-e-deploy/hardening-container-preflight-e-dockerfile.md) · [Prometheus alerts and playbooks](docs/en/02-operacao-e-deploy/alertas-prometheus-e-playbooks.md) · [PostgreSQL 7 schemas (27 tables)](docs/en/02-operacao-e-deploy/modelo-postgresql-7-schemas.md) · [Roadmap, limits and features](docs/en/02-operacao-e-deploy/roadmap-limites-e-features.md) |
 | **3. Authentication, OAuth and Directory** | [OAuth 2.1 PAR/PKCE](docs/en/03-autenticacao-oauth-e-diretorio/oauth21-par-pkce-refresh-e-introspect.md) · [Passkeys](docs/en/03-autenticacao-oauth-e-diretorio/passkeys-webauthn-fido2.md) · [Phantom login and Argon2id](docs/en/03-autenticacao-oauth-e-diretorio/login-phantom-argon2-e-sessoes.md) · [Admin directory](docs/en/03-autenticacao-oauth-e-diretorio/diretorio-usuarios-admin.md) · [SCIM and offboarding](docs/en/03-autenticacao-oauth-e-diretorio/scim-provisioning-e-offboarding.md) · [Federation and anti-auto-merge](docs/en/03-autenticacao-oauth-e-diretorio/federacao-idps-e-anti-auto-merge.md) |
 | **4. Post-Quantum Cryptography** | **[Auth 2027 Standard: X-Wing, RFC 10073, RFC 9964 & DPoP](docs/en/04-criptografia-pos-quantica/padrao-auth-2027-xwing-rfc10073-e-dpop.md)** · [KATs, CBOM, suites and health](docs/en/04-criptografia-pos-quantica/kats-cbom-suites-e-health.md) · [Split-Token](docs/en/04-criptografia-pos-quantica/split-token-phantom-eddsa-hibrido.md) · [Vault envelope and key rotation](docs/en/04-criptografia-pos-quantica/envelope-vault-master-seed-e-rotacao-de-chaves.md) · [WORM and SLH-DSA](docs/en/04-criptografia-pos-quantica/worm-hash-chain-e-slh-dsa.md) · [WORM forensic verification](docs/en/04-criptografia-pos-quantica/verificacao-forense-ancoras-worm.md) |
-| **5. Product Integration** | [RP and PEP contract](docs/en/05-integracao-de-produtos/contrato-consumidor-rp-e-pep.md) · [OIDC RPs](docs/en/05-integracao-de-produtos/oidc-relying-parties-gitlab-grafana-k8s.md) · [S2S and iam-pqc-sdk](docs/en/05-integracao-de-produtos/s2s-iam-pqc-sdk-rfc8693-e-zanzibar.md) · [Zanzibar and Zookie](docs/en/05-integracao-de-produtos/zanzibar-schema-tuples-check-e-zookie.md) · **[Wally West, Aegis, Lastro and new products](docs/en/05-integracao-de-produtos/wally-west-aegis-e-novos-produtos.md)** · [SDK recipes](docs/en/05-integracao-de-produtos/receitas-sdk-bff-oidc-s2s-botdefense.md) |
-| **6. API Reference & Security** | [HTTP, gRPC, probes and metrics](docs/en/06-referencia-api-e-seguranca/contrato-http-grpc-probes-e-metricas.md) · [BotDefense](docs/en/06-referencia-api-e-seguranca/botdefense-tiers-e-attestacao.md) |
+| **5. Product Integration** | **[Plug Salus in 5 Minutes (Node.js, Python, Go, Rust)](docs/en/05-integracao-de-produtos/plugar-salus-em-5-minutos-nodejs-python-go-rust.md)** · [RP and PEP contract](docs/en/05-integracao-de-produtos/contrato-consumidor-rp-e-pep.md) · [OIDC RPs (GitLab, Grafana, K8s)](docs/en/05-integracao-de-produtos/oidc-relying-parties-gitlab-grafana-k8s.md) · [S2S, DPoP and iam-pqc-sdk](docs/en/05-integracao-de-produtos/s2s-iam-pqc-sdk-rfc8693-e-zanzibar.md) · [Zanzibar and Zookie](docs/en/05-integracao-de-produtos/zanzibar-schema-tuples-check-e-zookie.md) · **[Wally West, Aegis, Lastro and new products](docs/en/05-integracao-de-produtos/wally-west-aegis-e-novos-produtos.md)** · [SDK recipes](docs/en/05-integracao-de-produtos/receitas-sdk-bff-oidc-s2s-botdefense.md) |
+| **6. API Reference & Security** | **[Practical API Payloads & Error Troubleshooting](docs/en/06-referencia-api-e-seguranca/referencia-pratica-api-payloads-e-erros.md)** · [HTTP, gRPC, probes and metrics](docs/en/06-referencia-api-e-seguranca/contrato-http-grpc-probes-e-metricas.md) · [BotDefense](docs/en/06-referencia-api-e-seguranca/botdefense-tiers-e-attestacao.md) |
 
 ### Canonical Specifications & Contracts
 

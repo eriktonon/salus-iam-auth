@@ -4,12 +4,12 @@ slug: "backup-restore-upgrade-e-rotacao"
 sidebar_position: 3
 category: "operacao-e-deploy"
 order: 3
-version: "1.0.0"
+version: "1.1.0"
 ---
 
 # Backup, restore, upgrade e rotação
 
-Este guia cobre o que o repositório já executa. Restore ensaiado, script `db-restore.sh` e rotação da master seed estão no [roadmap](roadmap-limites-e-features.md).
+Este guia cobre `scripts/db-backup.sh`, o restore fail-closed com `scripts/db-restore.sh`, upgrade de stack e rotação de chaves de tenant na `v1.1.0`. A rotação online com re-empacotamento da master seed (`IAM_PQC_MASTER_SEED_HEX`) permanece no [roadmap](roadmap-limites-e-features.md).
 
 O runbook longo continua em [docs/runbook-sre.md](../runbook-sre.md).
 
@@ -38,35 +38,33 @@ Sem `pg_dump` no PATH o script sai `127`. Sem `DATABASE_URL` e sem `PGHOST` sai 
 
 Guarde o `.dump`, o `.schema.sql` e os `.sha256` fora do host. Sem `IAM_PQC_MASTER_SEED_HEX` (ou o material Vault equivalente) as chaves seladas no dump não voltam a abrir.
 
-## Restore manual com `pg_restore`
+## Restore fail-closed com `scripts/db-restore.sh`
 
-Não existe `scripts/db-restore.sh`. Não há teste automatizado de restore ponta a ponta. O runbook documenta o comando manual:
+Na `v1.1.0`, `scripts/db-restore.sh` automatiza a verificação prévia de checksums `SHA-256` e TOC, tira um snapshot de segurança automático antes da operação destrutiva, executa `pg_restore --clean --if-exists --no-owner --single-transaction` (filtrando `SET transaction_timeout` de clientes `pg_restore 17+` contra PostgreSQL 16), reaplica os grants least-privilege das roles `V8` e valida os **7 schemas** e **4 triggers WORM** pós-restore:
 
 ```bash
 DUMP_PATH="./backups/sovereign-iam-pre-upgrade-<TIMESTAMP>.dump"
 
-./scripts/db-backup.sh --verify-only "${DUMP_PATH}"
+# 1. Verificacao nao-destrutiva offline (manifesto SHA-256 + TOC pg_restore --list)
+./scripts/db-restore.sh --verify-only --dump-file "${DUMP_PATH}"
+
+# 2. Restore transacional fail-closed (exige --confirm-destructive-restore)
 docker compose stop iam-server iam-worker
-pg_restore --clean --if-exists --no-owner --no-privileges \
-  --dbname="${DATABASE_URL}" "${DUMP_PATH}"
+./scripts/db-restore.sh \
+  --dump-file "${DUMP_PATH}" \
+  --target-db-url "${DATABASE_URL}" \
+  --confirm-destructive-restore
 docker compose start iam-server iam-worker
+
 curl -fsS http://127.0.0.1:8460/health | jq .
 curl -fsS http://127.0.0.1:8460/ready | jq .
 ```
 
-Trate esse restore como procedimento operacional ainda não ensaiado nesta árvore de docs. Confirme `/health` e `/ready` depois de subir os processos. Confira também:
-
-```sql
-SELECT COUNT(*) FROM information_schema.schemata
-WHERE schema_name IN ('kernel','tenants','defense','authn','federation','authz','audit');
--- esperado: 7
-```
-
-Rollback de uma migration específica usa o SQL em `migrations/rollback/`:
+Rollback de uma migration específica usa o SQL em `migrations/rollback/` (de `V9` para `V1`):
 
 ```bash
 psql "${DATABASE_URL}" --single-transaction -v ON_ERROR_STOP=1 \
-  -f migrations/rollback/V8__rollback.sql
+  -f migrations/rollback/V9__rollback.sql
 ```
 
 Aplique o rollback da versão mais nova para a mais antiga. Não misture rollback parcial com restore integral sem snapshot prévio.

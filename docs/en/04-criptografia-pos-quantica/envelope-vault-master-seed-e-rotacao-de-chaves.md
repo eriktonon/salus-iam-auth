@@ -4,12 +4,12 @@ slug: "envelope-vault-master-seed-e-rotacao-de-chaves"
 sidebar_position: 3
 category: "criptografia-pos-quantica"
 order: 3
-version: "1.0.0"
+version: "1.1.0"
 ---
 
 # Vault envelope, master seed and key rotation
 
-Tenant private keys are sealed with a hybrid envelope (`X25519 + ML-KEM-768` → `HKDF-SHA3-256` → `AES-256-GCM`) and AAD `tenant_id || purpose || record_id`. `HttpKvVaultAdapter` talks HTTP KV v2 (HashiCorp Vault or OpenBao) at `IAM_VAULT_URL` when URL and token are present. Without both, the composition root uses `InMemorySecretStore`.
+Tenant private keys are sealed under `ENVELOPE_VERSION_V2` (**CFRG X-Wing** / `X25519 + ML-KEM-768` with **NIST SP 800-227 `MAL-BIND`** → `HKDF-SHA3-256` → `AES-256-GCM`) and canonical AAD `tenant_id || purpose || record_id`. In `v1.1.0`, `IAM_VAULT_MODE` selects between `http_kv_v2` (`HttpKvVaultAdapter` against HashiCorp Vault or OpenBao KV v2) and `local_sealed_file` (standalone `0700`/`0600` `LocalSealedVaultAdapter` requiring zero external Vault).
 
 Day-2 AppRole, token renewal and post-rotation CBOM: [docs/runbook-sre.md](../runbook-sre.md). Master seed rotation: [roadmap](../02-operacao-e-deploy/roadmap-limites-e-features.md).
 
@@ -56,13 +56,11 @@ With TLS off on the template, use HTTP. With TLS on, use `https://iam.example.in
 | `403` | `FORBIDDEN` | Missing scope |
 | `404` | `NOT_FOUND` | Unknown tenant |
 
-## Vault
+## Vault (`http_kv_v2` and `local_sealed_file`)
 
-Variables the code reads: `IAM_VAULT_URL`, `IAM_VAULT_KEK_MOUNT` (default `sovereign-iam/pqc-kek`), `IAM_VAULT_TOKEN`, `IAM_VAULT_TIMEOUT_MS` (default 1500, clamp 200..5000). Compose requires `IAM_VAULT_TOKEN`.
+Variables read in `bins/iam-server/src/config.rs`: `IAM_VAULT_MODE` (`http_kv_v2` or `local_sealed_file`), `IAM_LOCAL_VAULT_DIR`, `IAM_VAULT_URL`, `IAM_VAULT_KEK_MOUNT` (default `sovereign-iam/pqc-kek`), `IAM_VAULT_TOKEN`, `IAM_VAULT_CA_CERT_PATH`, `IAM_VAULT_TIMEOUT_MS` (default 1500, clamp 200..5000), and `IAM_LAN_ALLOWLIST_CIDR` (wired into `SovereignLanClient`).
 
-`IAM_VAULT_CA_CERT_PATH` and `IAM_LAN_ALLOWLIST_CIDR` are in the template. The current composition root builds `SovereignLanClient` with an empty allowlist. Do not assume the `.env` CIDR already restricts the vault HTTP client.
-
-Ephemeral token renewal: issue a new Vault token, update `.env`, recreate `iam-server` and `iam-worker`. Do not mix that change with a master seed change.
+Ephemeral token renewal in `http_kv_v2`: issue a new Vault token, update `.env`, and recreate `iam-server` and `iam-worker`. Do not mix that change with a master seed change.
 
 ```bash
 curl -fsS http://127.0.0.1:8460/ready | jq '{ready, vault_ok, postgres_ok}'
