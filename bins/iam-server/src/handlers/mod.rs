@@ -1,3 +1,4 @@
+pub mod api_docs;
 pub mod audit;
 pub mod authn;
 pub mod authz_audit;
@@ -32,6 +33,9 @@ use crate::state::IamAppState;
 /// Builds the full `:8460` REST / OIDC / OAuth 2.1 / Hosted UI / SCIM 2.0 / AuthZ Axum router.
 pub fn build_rest_router(state: Arc<IamAppState>) -> Router {
     Router::new()
+        .route("/docs", get(api_docs::get_api_docs_portal))
+        .route("/openapi.yaml", get(api_docs::get_openapi_yaml))
+        .route("/api/v1/openapi.yaml", get(api_docs::get_openapi_yaml))
         .route("/health", get(probes_pqc::get_health))
         .route("/ready", get(probes_pqc::get_ready))
         .route("/api/v1/pqc/posture", get(probes_pqc::get_pqc_posture))

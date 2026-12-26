@@ -96,7 +96,7 @@ pub fn render_hosted_login_html(v: &HostedLoginView<'_>) -> String {
     </section>
   </main>
   <footer role="contentinfo">
-    Salus IAM Auth &middot; Sovereign Post-Quantum Identity Authority
+    Salus IAM Auth &middot; Sovereign Post-Quantum Identity Authority &middot; <a href="/docs" class="footer-link">API Docs</a>
   </footer>
   <script nonce="{nonce}">{HOSTED_PASSKEY_JS}</script>
 </body>
@@ -166,7 +166,7 @@ pub fn render_hosted_consent_html(v: &HostedConsentView<'_>) -> String {
     </form>
   </main>
   <footer role="contentinfo">
-    Salus IAM Auth &middot; Sovereign Post-Quantum Identity Authority
+    Salus IAM Auth &middot; Sovereign Post-Quantum Identity Authority &middot; <a href="/docs" class="footer-link">API Docs</a>
   </footer>
 </body>
 </html>"##

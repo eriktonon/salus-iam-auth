@@ -31,6 +31,7 @@ body {
 }
 .skip-link:focus, .skip-link:focus-visible { top: 0.75rem; outline: 3px solid #66A3FF; outline-offset: 2px; }
 header, footer { padding: 1rem 1.5rem; text-align: center; color: #B8C4D6; font-size: 0.875rem; }
+.footer-link { color: #8AB8FF; text-decoration: underline; }
 main {
   width: 100%;
   max-width: 28rem;
