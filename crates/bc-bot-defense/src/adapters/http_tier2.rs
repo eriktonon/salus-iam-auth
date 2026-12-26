@@ -1,3 +1,4 @@
+use std::fmt::Write as _;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -14,7 +15,8 @@ use crate::domain::models::ExternalVerifierKind;
 use crate::domain::ports::ExternalChallengeVerifierPort;
 
 /// Server-side Tier 2 HTTP verifier adapter isolated strictly under `PublicWanClient` (`AD-05`).
-/// Holds ZERO `PgPool` reference and enforces `timeout <= 1500 ms`.
+/// Holds ZERO `PgPool` reference, enforces `timeout <= 1500 ms`, and posts RFC 3986
+/// `application/x-www-form-urlencoded` bodies compatible with Cloudflare Turnstile and hCaptcha Enterprise (`F-20`).
 pub struct HttpExternalChallengeVerifier {
     wan_client: PublicWanClient,
     secret_store: Arc<dyn SecretStorePort>,
@@ -55,6 +57,30 @@ impl HttpExternalChallengeVerifier {
                 .ok_or_else(|| KernelError::Internal("custom verifier URL missing".to_owned())),
         }
     }
+
+    /// Formats canonical `secret=...&response=...&remoteip=...` `application/x-www-form-urlencoded` body (`F-20`).
+    #[must_use]
+    pub fn encode_siteverify_form(secret: &str, response_token: &str, remote_ip: &str) -> Vec<u8> {
+        format!(
+            "secret={}&response={}&remoteip={}",
+            percent_encode_component(secret),
+            percent_encode_component(response_token),
+            percent_encode_component(remote_ip)
+        )
+        .into_bytes()
+    }
+}
+
+fn percent_encode_component(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for byte in raw.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(char::from(byte));
+        } else {
+            let _ = write!(out, "%{byte:02X}");
+        }
+    }
+    out
 }
 
 #[async_trait]
@@ -80,15 +106,13 @@ impl ExternalChallengeVerifierPort for HttpExternalChallengeVerifier {
         let secret_str = std::str::from_utf8(secret_bytes.as_slice())
             .map_err(|_| KernelError::Internal("invalid UTF-8 in tier2 secret".to_owned()))?;
 
-        let payload = serde_json::to_vec(&serde_json::json!({
-            "secret": secret_str,
-            "response": token,
-            "remoteip": remote_ip,
-        }))
-        .map_err(|e| KernelError::Internal(format!("tier2 payload serialize: {e}")))?;
+        let payload = Self::encode_siteverify_form(secret_str, token, remote_ip);
 
         let mut headers = HeaderMap::new();
-        headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+        headers.insert(
+            CONTENT_TYPE,
+            HeaderValue::from_static("application/x-www-form-urlencoded"),
+        );
 
         let resp = self
             .wan_client

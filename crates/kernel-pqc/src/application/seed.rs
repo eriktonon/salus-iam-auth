@@ -98,9 +98,9 @@ pub fn derive_seed_32(
     master_seed: &[u8],
     info: &[u8],
 ) -> Result<Zeroizing<[u8; 32]>, PqcError> {
-    if master_seed.len() < MIN_PQC_MASTER_SEED_BYTES {
+    if master_seed.len() < MIN_SEED_INPUT_ENTROPY_BYTES {
         return Err(PqcError::InvalidInput(format!(
-            "PQC master seed must be at least {MIN_PQC_MASTER_SEED_BYTES} bytes, got {}",
+            "PQC seed input must be at least {MIN_SEED_INPUT_ENTROPY_BYTES} bytes, got {}",
             master_seed.len()
         )));
     }

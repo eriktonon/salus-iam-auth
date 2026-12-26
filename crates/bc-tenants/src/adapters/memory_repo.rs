@@ -31,15 +31,11 @@ impl InMemoryTenantRepository {
         Self::default()
     }
 
-    fn read_err(
-        _: std::sync::PoisonError<std::sync::RwLockReadGuard<'_, TenantStoreState>>,
-    ) -> KernelError {
+    fn read_err<T>(_: std::sync::PoisonError<T>) -> KernelError {
         KernelError::Internal("tenant lock poisoned".to_owned())
     }
 
-    fn write_err(
-        _: std::sync::PoisonError<std::sync::RwLockWriteGuard<'_, TenantStoreState>>,
-    ) -> KernelError {
+    fn write_err<T>(_: std::sync::PoisonError<T>) -> KernelError {
         KernelError::Internal("tenant lock poisoned".to_owned())
     }
 }
@@ -161,6 +157,8 @@ impl TenantRepository for InMemoryTenantRepository {
             allowed_scopes: input.allowed_scopes,
             access_token_ttl_seconds: input.access_token_ttl_seconds,
             require_pqc_token_exchange: input.require_pqc_token_exchange,
+            require_dpop: input.require_dpop,
+            first_party_skip_consent: input.first_party_skip_consent,
             created_at: Utc::now(),
         };
         guard.apps.push(rec.clone());

@@ -3,7 +3,9 @@ use kernel_types::{AppId, KernelError, PaginationQuery, TenantId};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::domain::models::{AppKind, ClientAppRecord, NewClientApp, validate_new_client_app};
+use crate::domain::models::{
+    AppKind, ClientAppRecord, NewClientApp, validate_new_client_app_with_mode,
+};
 
 #[derive(sqlx::FromRow)]
 struct PgClientAppRow {
@@ -21,6 +23,8 @@ struct PgClientAppRow {
     allowed_scopes: Vec<String>,
     access_token_ttl_seconds: i32,
     require_pqc_token_exchange: bool,
+    require_dpop: bool,
+    first_party_skip_consent: bool,
     created_at: DateTime<Utc>,
 }
 
@@ -41,6 +45,8 @@ impl PgClientAppRow {
             allowed_scopes: self.allowed_scopes,
             access_token_ttl_seconds: self.access_token_ttl_seconds,
             require_pqc_token_exchange: self.require_pqc_token_exchange,
+            require_dpop: self.require_dpop,
+            first_party_skip_consent: self.first_party_skip_consent,
             created_at: self.created_at,
         })
     }
@@ -50,19 +56,21 @@ pub(crate) async fn insert_client_app_pg(
     pool: &PgPool,
     input: NewClientApp,
 ) -> Result<ClientAppRecord, KernelError> {
-    validate_new_client_app(&input)?;
+    validate_new_client_app_with_mode(&input, input.allow_http_redirect_uris)?;
     let row = sqlx::query_as::<_, PgClientAppRow>(
         r#"
         INSERT INTO tenants.client_apps (
             id, tenant_id, client_id, name, app_kind, client_secret_hash,
             client_secret_vault_ref, pkce_required, pkce_challenge_method,
             redirect_uris, allowed_grant_types, allowed_scopes,
-            allowed_audiences, access_token_ttl_seconds, require_pqc_token_exchange
+            allowed_audiences, access_token_ttl_seconds, require_pqc_token_exchange,
+            require_dpop, first_party_skip_consent
         )
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
         RETURNING id, tenant_id, client_id, name, app_kind, status, client_secret_hash,
                   pkce_required, pkce_challenge_method, redirect_uris, allowed_grant_types,
-                  allowed_scopes, access_token_ttl_seconds, require_pqc_token_exchange, created_at
+                  allowed_scopes, access_token_ttl_seconds, require_pqc_token_exchange,
+                  require_dpop, first_party_skip_consent, created_at
         "#,
     )
     .bind(input.id.into_uuid())
@@ -80,6 +88,8 @@ pub(crate) async fn insert_client_app_pg(
     .bind(&input.allowed_audiences)
     .bind(input.access_token_ttl_seconds)
     .bind(input.require_pqc_token_exchange)
+    .bind(input.require_dpop)
+    .bind(input.first_party_skip_consent)
     .fetch_one(pool)
     .await
     .map_err(|e| KernelError::Conflict(format!("create_client_app: {e}")))?;
@@ -96,7 +106,8 @@ pub(crate) async fn find_client_app_pg(
         r#"
         SELECT id, tenant_id, client_id, name, app_kind, status, client_secret_hash,
                pkce_required, pkce_challenge_method, redirect_uris, allowed_grant_types,
-               allowed_scopes, access_token_ttl_seconds, require_pqc_token_exchange, created_at
+               allowed_scopes, access_token_ttl_seconds, require_pqc_token_exchange,
+               require_dpop, first_party_skip_consent, created_at
         FROM tenants.client_apps
         WHERE tenant_id = $1 AND client_id = $2
         "#,
@@ -127,7 +138,8 @@ pub(crate) async fn list_client_apps_pg(
         r#"
         SELECT id, tenant_id, client_id, name, app_kind, status, client_secret_hash,
                pkce_required, pkce_challenge_method, redirect_uris, allowed_grant_types,
-               allowed_scopes, access_token_ttl_seconds, require_pqc_token_exchange, created_at
+               allowed_scopes, access_token_ttl_seconds, require_pqc_token_exchange,
+               require_dpop, first_party_skip_consent, created_at
         FROM tenants.client_apps
         WHERE tenant_id = $1
         ORDER BY created_at DESC LIMIT $2 OFFSET $3

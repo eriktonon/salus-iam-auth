@@ -1,6 +1,6 @@
 use chrono::{DateTime, Duration, Utc};
 use kernel_types::{KernelError, PrincipalId, TenantId};
-use uuid::Uuid;
+use subtle::ConstantTimeEq;
 
 use crate::adapters::memory_state::{AuthnMemoryState, StoredRefresh};
 use crate::domain::models::PrincipalStatus;
@@ -8,6 +8,11 @@ use crate::domain::oauth_models::{
     AuthorizationCodeRecord, ParRequestRecord, RefreshRotationOutcome, RefreshTokenRecord,
     RotateRefreshInput,
 };
+
+pub(crate) fn mem_store_par(g: &mut AuthnMemoryState, par: ParRequestRecord) {
+    g.pars
+        .insert((par.tenant_id, par.request_uri.clone()), (par, false));
+}
 
 pub(crate) fn mem_consume_par(
     g: &mut AuthnMemoryState,
@@ -23,6 +28,10 @@ pub(crate) fn mem_consume_par(
     Some(par.clone())
 }
 
+pub(crate) fn mem_store_auth_code(g: &mut AuthnMemoryState, code: AuthorizationCodeRecord) {
+    g.auth_codes.insert(code.code_sha256.clone(), (code, false));
+}
+
 pub(crate) fn mem_consume_auth_code(
     g: &mut AuthnMemoryState,
     tenant_id: TenantId,
@@ -35,6 +44,17 @@ pub(crate) fn mem_consume_auth_code(
     }
     *consumed = true;
     Some(rec.clone())
+}
+
+pub(crate) fn mem_store_refresh(g: &mut AuthnMemoryState, token: RefreshTokenRecord) {
+    g.refresh_tokens.insert(
+        token.token_sha256.clone(),
+        StoredRefresh {
+            record: token,
+            consumed_at: None,
+            revoked_at: None,
+        },
+    );
 }
 
 pub(crate) fn mem_rotate_refresh(
@@ -77,6 +97,18 @@ pub(crate) fn mem_rotate_refresh(
         return Ok(RefreshRotationOutcome::NotFoundOrExpired);
     }
 
+    if let Some(ref bound_jkt) = existing.record.dpop_jkt {
+        let Some(ref presented) = input.presented_dpop_jkt else {
+            return Ok(RefreshRotationOutcome::DpopMismatch);
+        };
+        if !bool::from(bound_jkt.as_bytes().ct_eq(presented.as_bytes())) {
+            return Ok(RefreshRotationOutcome::DpopMismatch);
+        }
+    } else if input.require_dpop && input.presented_dpop_jkt.is_none() {
+        return Ok(RefreshRotationOutcome::DpopMismatch);
+    }
+
+    let next_dpop_jkt = existing.record.dpop_jkt.or(input.presented_dpop_jkt);
     if let Some(cur) = g.refresh_tokens.get_mut(&input.presented_token_sha256) {
         cur.consumed_at = Some(input.now);
     }
@@ -92,6 +124,7 @@ pub(crate) fn mem_rotate_refresh(
         scope: existing.record.scope,
         amr: existing.record.amr,
         rotation_generation: existing.record.rotation_generation + 1,
+        dpop_jkt: next_dpop_jkt,
         expires_at: input.now + Duration::seconds(input.ttl_seconds),
     };
     g.refresh_tokens.insert(
@@ -133,7 +166,6 @@ pub(crate) fn mem_revoke_all_principal(
             count += 1;
         }
     }
-    let _ = Uuid::nil();
     count
 }
 

@@ -16,4 +16,5 @@ kernel-pqc.workspace = true
 kernel-types.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+subtle.workspace = true
 thiserror.workspace = true

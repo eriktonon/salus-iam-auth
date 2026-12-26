@@ -1,6 +1,6 @@
+use aes_gcm::aead::{Aead, KeyInit, Payload};
+use aes_gcm::{Aes256Gcm, Nonce};
 use chrono::{DateTime, Utc};
-use fips203::traits::{Decaps, Encaps, KeyGen as KemKeyGen, SerDes as KemSerDes};
-use fips203::{ml_kem_768, ml_kem_1024};
 use fips204::ml_dsa_65;
 use fips204::traits::{
     KeyGen as DsaKeyGen, SerDes as DsaSerDes, Signer as DsaSigner, Verifier as DsaVerifier,
@@ -9,16 +9,26 @@ use kernel_types::TenantId;
 use rustls::NamedGroup;
 use serde::{Deserialize, Serialize};
 use slh_dsa::{Shake128f, SigningKey as SlhSigningKey};
+use subtle::ConstantTimeEq;
+use uuid::Uuid;
 
 use crate::adapters::tls::build_pqc_crypto_provider;
 use crate::application::anchor::{SLH_DSA_SHAKE_128F_PK_LEN, SLH_DSA_SHAKE_128F_SIG_LEN};
-use crate::application::kem::{
-    HybridKemKeyPair, MLKEM768_CT_LEN, MLKEM768_DK_LEN, MLKEM768_EK_LEN, MLKEM1024_CT_LEN,
-    MLKEM1024_EK_LEN, MlKemVariant,
+use crate::application::kat_vectors::{
+    KAT_MLDSA65_PK_SHA3_256, KAT_MLDSA65_SIG_SHA3_256, KAT_RFC10073_PK_SHA3_256,
+    KAT_RFC10073_SIG_SHA3_256, KAT_SLHDSA_SHAKE128F_PK_SHA3_256, KAT_SLHDSA_SHAKE128F_SIG_SHA3_256,
+    assert_kat_sha3, verify_fips203_ml_kem_768_kat, verify_fips203_ml_kem_1024_kat,
+    verify_xwing_kat,
+};
+use crate::application::kem::{HybridKemKeyPair, MlKemVariant};
+use crate::application::kem_combiner::derive_hybrid_key_v2;
+use crate::application::rfc10073::{
+    RFC10073_COMPOSITE_PK_LEN, RFC10073_COMPOSITE_SIG_LEN, rfc10073_verify,
 };
 use crate::application::signer::{HybridSigner, MLDSA65_PUBKEY_LEN, MLDSA65_SIG_LEN};
-use crate::domain::envelope::{PqcSealedEnvelope, canonical_envelope_aad};
+use crate::domain::envelope::canonical_envelope_aad;
 use crate::domain::error::PqcError;
+use crate::domain::suites::SUITE_KEM_768;
 
 /// Optional fault-injection probe used exclusively in test suites to verify fail-closed KAT abort (`AC-1`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,6 +36,8 @@ pub enum KatFaultInjection {
     CorruptMlKem768Ciphertext,
     CorruptMlDsa65Signature,
     CorruptSlhDsaSignature,
+    CorruptXWingCiphertext,
+    CorruptRfc10073Signature,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -36,11 +48,13 @@ pub struct KatReport {
     pub fips203_ml_kem_1024_ok: bool,
     pub fips204_ml_dsa_65_ok: bool,
     pub fips205_slh_dsa_shake_128f_ok: bool,
+    pub xwing_kem_ok: bool,
+    pub rfc10073_composite_sig_ok: bool,
     pub hybrid_envelope_ok: bool,
     pub tls_x25519mlkem768_ok: bool,
 }
 
-/// Executes mandatory fail-closed NIST FIPS 203 / 204 / 205 & TLS PQC self-tests at binary startup (`AD-02`).
+/// Executes mandatory fail-closed deterministic NIST ACVP / KAT self-tests with zero OS-random calls.
 pub fn verify_nist_kats() -> Result<KatReport, PqcError> {
     verify_nist_kats_with_probe(None)
 }
@@ -52,6 +66,8 @@ pub fn verify_nist_kats_with_probe(
     verify_fips203_ml_kem_1024_kat()?;
     verify_fips204_ml_dsa_65_kat(fault == Some(KatFaultInjection::CorruptMlDsa65Signature))?;
     verify_fips205_slh_dsa_kat(fault == Some(KatFaultInjection::CorruptSlhDsaSignature))?;
+    verify_xwing_kat(fault == Some(KatFaultInjection::CorruptXWingCiphertext))?;
+    verify_rfc10073_kat(fault == Some(KatFaultInjection::CorruptRfc10073Signature))?;
     verify_hybrid_envelope_kat()?;
     verify_tls_pqc_provider_kat()?;
 
@@ -62,79 +78,11 @@ pub fn verify_nist_kats_with_probe(
         fips203_ml_kem_1024_ok: true,
         fips204_ml_dsa_65_ok: true,
         fips205_slh_dsa_shake_128f_ok: true,
+        xwing_kem_ok: true,
+        rfc10073_composite_sig_ok: true,
         hybrid_envelope_ok: true,
         tls_x25519mlkem768_ok: true,
     })
-}
-
-fn verify_fips203_ml_kem_768_kat(corrupt_ct: bool) -> Result<(), PqcError> {
-    let (ek, dk) = ml_kem_768::KG::keygen_from_seed([0x42u8; 32], [0x24u8; 32]);
-    let ek_bytes = ek.into_bytes();
-    let dk_bytes = dk.into_bytes();
-    if ek_bytes.len() != MLKEM768_EK_LEN || dk_bytes.len() != MLKEM768_DK_LEN {
-        return Err(PqcError::KatFailure("ML-KEM-768 key size mismatch".into()));
-    }
-    let ek_parsed = ml_kem_768::EncapsKey::try_from_bytes(ek_bytes)
-        .map_err(|e| PqcError::KatFailure(format!("ML-KEM-768 ek parse: {e}")))?;
-    let dk_parsed = ml_kem_768::DecapsKey::try_from_bytes(dk_bytes)
-        .map_err(|e| PqcError::KatFailure(format!("ML-KEM-768 dk parse: {e}")))?;
-
-    let (ss_enc, ct) = ek_parsed.encaps_from_seed(&[0xA5u8; 32]);
-    let mut ct_bytes = ct.into_bytes();
-    if ct_bytes.len() != MLKEM768_CT_LEN {
-        return Err(PqcError::KatFailure("ML-KEM-768 ct size mismatch".into()));
-    }
-    if corrupt_ct {
-        ct_bytes[0] ^= 0x01;
-    }
-    let ct_parsed = ml_kem_768::CipherText::try_from_bytes(ct_bytes)
-        .map_err(|e| PqcError::KatFailure(format!("ML-KEM-768 ct parse: {e}")))?;
-    let ss_dec_bytes = dk_parsed
-        .try_decaps(&ct_parsed)
-        .map_err(|e| PqcError::KatFailure(format!("ML-KEM-768 decaps: {e}")))?
-        .into_bytes();
-    if ss_enc.into_bytes() != ss_dec_bytes {
-        return Err(PqcError::KatFailure(
-            "ML-KEM-768 shared secret mismatch".into(),
-        ));
-    }
-
-    let mut bad_ct_bytes = ct_bytes;
-    bad_ct_bytes[0] ^= 0xFF;
-    let bad_ct = ml_kem_768::CipherText::try_from_bytes(bad_ct_bytes)
-        .map_err(|e| PqcError::KatFailure(format!("ML-KEM-768 bad ct parse: {e}")))?;
-    let ss_bad = dk_parsed
-        .try_decaps(&bad_ct)
-        .map_err(|e| PqcError::KatFailure(format!("ML-KEM-768 bad decaps: {e}")))?;
-    if ss_bad.into_bytes() == ss_dec_bytes {
-        return Err(PqcError::KatFailure(
-            "ML-KEM-768 implicit rejection failed".into(),
-        ));
-    }
-    Ok(())
-}
-
-fn verify_fips203_ml_kem_1024_kat() -> Result<(), PqcError> {
-    let (ek, dk) = ml_kem_1024::KG::keygen_from_seed([0x11u8; 32], [0x22u8; 32]);
-    let ek_bytes = ek.into_bytes();
-    if ek_bytes.len() != MLKEM1024_EK_LEN {
-        return Err(PqcError::KatFailure("ML-KEM-1024 ek size mismatch".into()));
-    }
-    let ek_parsed = ml_kem_1024::EncapsKey::try_from_bytes(ek_bytes)
-        .map_err(|e| PqcError::KatFailure(format!("ML-KEM-1024 ek parse: {e}")))?;
-    let (ss_enc, ct) = ek_parsed.encaps_from_seed(&[0x33u8; 32]);
-    if ct.clone().into_bytes().len() != MLKEM1024_CT_LEN {
-        return Err(PqcError::KatFailure("ML-KEM-1024 ct size mismatch".into()));
-    }
-    let ss_dec = dk
-        .try_decaps(&ct)
-        .map_err(|e| PqcError::KatFailure(format!("ML-KEM-1024 decaps: {e}")))?;
-    if ss_enc.into_bytes() != ss_dec.into_bytes() {
-        return Err(PqcError::KatFailure(
-            "ML-KEM-1024 shared secret mismatch".into(),
-        ));
-    }
-    Ok(())
 }
 
 fn verify_fips204_ml_dsa_65_kat(corrupt_sig: bool) -> Result<(), PqcError> {
@@ -146,10 +94,11 @@ fn verify_fips204_ml_dsa_65_kat(corrupt_sig: bool) -> Result<(), PqcError> {
     if pk_bytes.len() != MLDSA65_PUBKEY_LEN {
         return Err(PqcError::KatFailure("ML-DSA-65 pk size mismatch".into()));
     }
+    assert_kat_sha3("ML-DSA-65 pk", &pk_bytes, &KAT_MLDSA65_PK_SHA3_256)?;
     let pk_parsed = ml_dsa_65::PublicKey::try_from_bytes(pk_bytes)
         .map_err(|e| PqcError::KatFailure(format!("ML-DSA-65 pk parse: {e}")))?;
     let mut sig = sk
-        .try_sign_with_seed(&[0xC3u8; 32], msg, ctx)
+        .try_sign_with_seed(&[0u8; 32], msg, ctx)
         .map_err(|e| PqcError::KatFailure(format!("ML-DSA-65 sign: {e}")))?;
     if sig.len() != MLDSA65_SIG_LEN {
         return Err(PqcError::KatFailure("ML-DSA-65 sig size mismatch".into()));
@@ -157,6 +106,7 @@ fn verify_fips204_ml_dsa_65_kat(corrupt_sig: bool) -> Result<(), PqcError> {
     if corrupt_sig {
         sig[0] ^= 0x01;
     }
+    assert_kat_sha3("ML-DSA-65 sig", &sig, &KAT_MLDSA65_SIG_SHA3_256)?;
     if !pk_parsed.verify(msg, &sig, ctx) {
         return Err(PqcError::KatFailure("ML-DSA-65 verify failed".into()));
     }
@@ -165,10 +115,6 @@ fn verify_fips204_ml_dsa_65_kat(corrupt_sig: bool) -> Result<(), PqcError> {
             "ML-DSA-65 accepted tampered message".into(),
         ));
     }
-
-    let hybrid = HybridSigner::generate("kat-hybrid-sig-01")?;
-    let hsig = hybrid.sign(msg)?;
-    hybrid.verifying_key().verify(msg, &hsig)?;
     Ok(())
 }
 
@@ -182,11 +128,13 @@ fn verify_fips205_slh_dsa_kat(corrupt_sig: bool) -> Result<(), PqcError> {
         &[0x30u8; 16],
     );
     let vk = slh_dsa::signature::Keypair::verifying_key(&sk);
-    if vk.to_vec().len() != SLH_DSA_SHAKE_128F_PK_LEN {
+    let vk_bytes = vk.to_vec();
+    if vk_bytes.len() != SLH_DSA_SHAKE_128F_PK_LEN {
         return Err(PqcError::KatFailure(
             "SLH-DSA-SHAKE-128f pk size mismatch".into(),
         ));
     }
+    assert_kat_sha3("SLH-DSA pk", &vk_bytes, &KAT_SLHDSA_SHAKE128F_PK_SHA3_256)?;
     let sig = sk
         .try_sign_with_context(msg, ctx, Some(&[0x40u8; 16]))
         .map_err(|e| PqcError::KatFailure(format!("SLH-DSA sign: {e}")))?;
@@ -199,6 +147,7 @@ fn verify_fips205_slh_dsa_kat(corrupt_sig: bool) -> Result<(), PqcError> {
     if corrupt_sig {
         sig_vec[0] ^= 0x01;
     }
+    assert_kat_sha3("SLH-DSA sig", &sig_vec, &KAT_SLHDSA_SHAKE128F_SIG_SHA3_256)?;
     let sig_parsed = slh_dsa::Signature::<Shake128f>::try_from(sig_vec.as_slice())
         .map_err(|_| PqcError::KatFailure("SLH-DSA sig parse failed".into()))?;
     vk.try_verify_with_context(msg, ctx, &sig_parsed)
@@ -214,21 +163,104 @@ fn verify_fips205_slh_dsa_kat(corrupt_sig: bool) -> Result<(), PqcError> {
     Ok(())
 }
 
+fn verify_rfc10073_kat(corrupt_sig: bool) -> Result<(), PqcError> {
+    let msg = b"sovereign-iam-rfc10073-kat-v1";
+    let signer = HybridSigner::from_secret_seed_pair(
+        "kat-rfc10073-01",
+        &[0x73u8; 64],
+        DateTime::UNIX_EPOCH,
+        DateTime::UNIX_EPOCH,
+    )?;
+    let vk = signer.verifying_key();
+    if bool::from(vk.ed25519_pub.ct_eq(&vk.composite_ed25519_pub)) {
+        return Err(PqcError::KatFailure(
+            "RFC 10073 subkey isolation failed".into(),
+        ));
+    }
+    let comp_pk = signer.composite_public_key_bytes();
+    if comp_pk.len() != RFC10073_COMPOSITE_PK_LEN {
+        return Err(PqcError::KatFailure("RFC 10073 pk size mismatch".into()));
+    }
+    assert_kat_sha3("RFC 10073 pk", &comp_pk, &KAT_RFC10073_PK_SHA3_256)?;
+
+    let mut sig = signer.sign_rfc10073_composite_deterministic(&[0u8; 32], msg, b"")?;
+    if sig.len() != RFC10073_COMPOSITE_SIG_LEN {
+        return Err(PqcError::KatFailure("RFC 10073 sig size mismatch".into()));
+    }
+    if corrupt_sig {
+        sig[RFC10073_COMPOSITE_SIG_LEN - 1] ^= 0x01;
+    }
+    assert_kat_sha3("RFC 10073 sig", &sig, &KAT_RFC10073_SIG_SHA3_256)?;
+    rfc10073_verify(&comp_pk, msg, b"", &sig)
+        .map_err(|e| PqcError::KatFailure(format!("RFC 10073 verify: {e}")))?;
+    if rfc10073_verify(&comp_pk, b"tampered", b"", &sig).is_ok() {
+        return Err(PqcError::KatFailure(
+            "RFC 10073 accepted tampered message".into(),
+        ));
+    }
+    Ok(())
+}
+
 fn verify_hybrid_envelope_kat() -> Result<(), PqcError> {
-    let kp = HybridKemKeyPair::generate("kat-kem-01", MlKemVariant::MlKem768)?;
-    let tenant_a = TenantId::new();
-    let tenant_b = TenantId::new();
-    let aad_a = canonical_envelope_aad(tenant_a, "token_signing", "kid-01");
-    let aad_b = canonical_envelope_aad(tenant_b, "token_signing", "kid-01");
+    let kp =
+        HybridKemKeyPair::from_master_seed("kat-kem-01", MlKemVariant::MlKem768, &[0x88u8; 64])?;
+    let aad_a = canonical_envelope_aad(
+        TenantId::from_uuid(Uuid::from_u128(1)),
+        "token_signing",
+        "k",
+    );
+    let aad_b = canonical_envelope_aad(
+        TenantId::from_uuid(Uuid::from_u128(2)),
+        "token_signing",
+        "k",
+    );
+    let key = derive_hybrid_key_v2(
+        SUITE_KEM_768.as_bytes(),
+        kp.key_id(),
+        &[0x92u8; 32],
+        &[0x93u8; 32],
+        &[0x91u8; 32],
+        kp.x25519_pub(),
+        kp.ml_kem_ek(),
+        &[0x94u8; 64],
+    )?;
+    let cipher =
+        Aes256Gcm::new_from_slice(key.as_ref()).map_err(|e| PqcError::KatFailure(e.to_string()))?;
+    let nonce = Nonce::from_slice(&[0x95u8; 12]);
     let pt = b"sovereign-iam-pqc-secret-payload";
-    let env = PqcSealedEnvelope::seal(&kp.public_key(), pt, &aad_a)?;
-    let opened = env.unseal(&kp, &aad_a)?;
-    if opened.as_slice() != pt {
+    let ct = cipher
+        .encrypt(
+            nonce,
+            Payload {
+                msg: pt,
+                aad: &aad_a,
+            },
+        )
+        .map_err(|e| PqcError::KatFailure(e.to_string()))?;
+    let opened = cipher
+        .decrypt(
+            nonce,
+            Payload {
+                msg: &ct,
+                aad: &aad_a,
+            },
+        )
+        .map_err(|e| PqcError::KatFailure(e.to_string()))?;
+    if !bool::from(opened.as_slice().ct_eq(pt)) {
         return Err(PqcError::KatFailure(
             "Hybrid envelope plaintext mismatch".into(),
         ));
     }
-    if env.unseal(&kp, &aad_b).is_ok() {
+    if cipher
+        .decrypt(
+            nonce,
+            Payload {
+                msg: &ct,
+                aad: &aad_b,
+            },
+        )
+        .is_ok()
+    {
         return Err(PqcError::KatFailure(
             "Hybrid envelope accepted cross-tenant AAD".into(),
         ));

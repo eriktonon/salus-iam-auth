@@ -81,7 +81,7 @@ async fn f01_vertical_escalation_and_f02_unregistered_redirect_uri_blocked() {
     let (_state, app) = make_test_state();
     let (root_id, root_cookie) = bootstrap_and_login(&app, "root", "admin@root.local").await;
 
-    let (st_reg, _, _) = send_json(
+    let (st_self_reg_blocked, _, _) = send_json(
         &app,
         Method::POST,
         "/t/root/authn/register",
@@ -90,6 +90,21 @@ async fn f01_vertical_escalation_and_f02_unregistered_redirect_uri_blocked() {
             "email": "mallory@root.local",
             "password": "Mallory-Password-2026!",
             "display_name": "Mallory Regular"
+        })),
+    )
+    .await;
+    assert_eq!(st_self_reg_blocked, StatusCode::FORBIDDEN);
+
+    let (st_reg, _, _) = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/v1/tenants/{root_id}/users"),
+        &[("cookie", &root_cookie)],
+        Some(json!({
+            "email": "mallory@root.local",
+            "password": "Mallory-Password-2026!",
+            "display_name": "Mallory Regular",
+            "role": "viewer"
         })),
     )
     .await;

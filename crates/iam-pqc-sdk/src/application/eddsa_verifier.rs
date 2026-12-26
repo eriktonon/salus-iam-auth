@@ -1,11 +1,11 @@
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ed25519_dalek::{Signature as EdSignature, VerifyingKey};
-use kernel_pqc::{EdDsaJwtHeader, JwtClaims, StandardJwksDocument};
+use kernel_pqc::{ALG_ED25519_RFC9864, EdDsaJwtHeader, JwtClaims, StandardJwksDocument};
 
 use crate::domain::options::{SdkVerifyError, TokenVerificationOptions};
 
-/// Offline zero-DB verifier for 3-part RFC 7519 `EdDSA` OIDC JWTs against `/.well-known/jwks.json`.
+/// Offline zero-DB verifier for 3-part RFC 7519 / RFC 8037 `EdDSA` and RFC 9864 `Ed25519` OIDC JWTs (`JWT` or `at+jwt`).
 pub fn verify_eddsa_oidc_jwt(
     token: &str,
     jwks: &StandardJwksDocument,
@@ -14,7 +14,7 @@ pub fn verify_eddsa_oidc_jwt(
     let parts: Vec<&str> = token.split('.').collect();
     if parts.len() != 3 {
         return Err(SdkVerifyError::MalformedToken(
-            "RFC 7519 EdDSA JWT must contain exactly 3 dot-separated segments".to_owned(),
+            "RFC 7519 EdDSA/Ed25519 JWT must contain exactly 3 dot-separated segments".to_owned(),
         ));
     }
 
@@ -24,9 +24,11 @@ pub fn verify_eddsa_oidc_jwt(
     let header: EdDsaJwtHeader = serde_json::from_slice(&hdr_bytes)
         .map_err(|e| SdkVerifyError::MalformedToken(format!("header json parse: {e}")))?;
 
-    if header.alg != "EdDSA" || header.typ != "JWT" {
+    if !matches!(header.alg.as_str(), "EdDSA" | ALG_ED25519_RFC9864)
+        || !matches!(header.typ.as_str(), "JWT" | "at+jwt")
+    {
         return Err(SdkVerifyError::AlgorithmMismatch(format!(
-            "expected alg=EdDSA typ=JWT, found alg={} typ={}",
+            "expected alg in [EdDSA, Ed25519] and typ in [JWT, at+jwt], found alg={} typ={}",
             header.alg, header.typ
         )));
     }
@@ -37,9 +39,13 @@ pub fn verify_eddsa_oidc_jwt(
         .find(|k| k.kid == header.kid)
         .ok_or_else(|| SdkVerifyError::UnknownKeyId(header.kid.clone()))?;
 
-    if jwk.kty != "OKP" || jwk.crv != "Ed25519" || jwk.alg != "EdDSA" {
+    if jwk.kty != "OKP"
+        || jwk.crv != "Ed25519"
+        || !matches!(jwk.alg.as_str(), "EdDSA" | ALG_ED25519_RFC9864)
+        || jwk.key_use != "sig"
+    {
         return Err(SdkVerifyError::AlgorithmMismatch(
-            "JWK must be OKP Ed25519 EdDSA".to_owned(),
+            "JWK must be OKP Ed25519 with use=sig and alg in [EdDSA, Ed25519]".to_owned(),
         ));
     }
 

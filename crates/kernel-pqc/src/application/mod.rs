@@ -1,7 +1,11 @@
 pub mod anchor;
 pub mod kat;
+pub mod kat_vectors;
 pub mod kem;
+pub mod kem_combiner;
+pub mod rfc10073;
 pub mod seed;
 pub mod signer;
 pub mod tokens;
 pub mod verifier;
+pub mod xwing;

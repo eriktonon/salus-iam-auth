@@ -1,11 +1,12 @@
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use kernel_pqc::{
-    CTX_WORM_ANCHOR, HybridSignature, HybridVerifyingKey, PqcCompositeJwk, WormAnchorReceipt,
-    WormAnchorSigner,
+    CTX_WORM_ANCHOR, HybridSignature, HybridVerifyingKey, PqcCompositeJwk, SUITE_ANCHOR_SLH,
+    WormAnchorReceipt, WormAnchorSigner,
 };
 use kernel_types::TenantId;
 use serde::{Deserialize, Serialize};
+use subtle::ConstantTimeEq;
 
 use crate::domain::options::SdkVerifyError;
 
@@ -49,16 +50,44 @@ pub fn build_canonical_worm_batch_transcript(
     .into_bytes()
 }
 
+/// Verifies offline a `WormAnchorReceipt` pinned against a trusted `expected_slh_dsa_pub_b64u` (`CWE-347` / `F-05` fix).
+pub fn verify_worm_payload_receipt_pinned(
+    payload: &[u8],
+    receipt: &WormAnchorReceipt,
+    expected_slh_dsa_pub_b64u: &str,
+) -> Result<(), SdkVerifyError> {
+    if receipt.suite_id != SUITE_ANCHOR_SLH {
+        return Err(SdkVerifyError::AlgorithmMismatch(format!(
+            "expected WORM receipt suite_id={SUITE_ANCHOR_SLH}, found {}",
+            receipt.suite_id
+        )));
+    }
+    if !bool::from(
+        receipt
+            .slh_dsa_pub_b64u
+            .as_bytes()
+            .ct_eq(expected_slh_dsa_pub_b64u.as_bytes()),
+    ) {
+        return Err(SdkVerifyError::UnknownKeyId(receipt.key_id.clone()));
+    }
+    let pub_bytes = URL_SAFE_NO_PAD
+        .decode(expected_slh_dsa_pub_b64u)
+        .map_err(|e| SdkVerifyError::MalformedToken(format!("slh-dsa pub decode: {e}")))?;
+    WormAnchorSigner::verify_receipt(&pub_bytes, payload, receipt)
+        .map_err(|e| SdkVerifyError::SignatureInvalid(e.to_string()))
+}
+
 /// Verifies offline a standalone `WormAnchorReceipt` (`BLAKE3 + SHA3-256 + SLH-DSA-SHAKE-128f`).
+/// Prefer `verify_worm_payload_receipt_pinned` whenever an out-of-band pinned root public key is available.
+#[deprecated(
+    since = "1.1.0",
+    note = "Use verify_worm_payload_receipt_pinned to enforce SLH-DSA key pinning (CWE-347)"
+)]
 pub fn verify_worm_payload_receipt(
     payload: &[u8],
     receipt: &WormAnchorReceipt,
 ) -> Result<(), SdkVerifyError> {
-    let pub_bytes = URL_SAFE_NO_PAD
-        .decode(&receipt.slh_dsa_pub_b64u)
-        .map_err(|e| SdkVerifyError::MalformedToken(format!("slh-dsa pub decode: {e}")))?;
-    WormAnchorSigner::verify_receipt(&pub_bytes, payload, receipt)
-        .map_err(|e| SdkVerifyError::SignatureInvalid(e.to_string()))
+    verify_worm_payload_receipt_pinned(payload, receipt, &receipt.slh_dsa_pub_b64u)
 }
 
 /// Verifies offline BOTH `Ed25519 + ML-DSA-65` AND `SLH-DSA-SHAKE-128f` signatures on a WORM Merkle batch.
@@ -75,7 +104,12 @@ pub fn verify_worm_batch_anchor_proof(
     if !hybrid_jwk.status.is_verifiable() {
         return Err(SdkVerifyError::KeyInactiveOrExpired(hybrid_jwk.kid.clone()));
     }
-    if proof.slh_dsa_pub_b64u != expected_slh_dsa_pub_b64u {
+    if !bool::from(
+        proof
+            .slh_dsa_pub_b64u
+            .as_bytes()
+            .ct_eq(expected_slh_dsa_pub_b64u.as_bytes()),
+    ) {
         return Err(SdkVerifyError::UnknownKeyId(proof.slh_dsa_key_id.clone()));
     }
 

@@ -31,6 +31,32 @@ pub async fn is_principal_tenant_admin(
     Ok(verdict.allowed)
 }
 
+/// Checks whether `caller` is an authenticated administrator of the Root Master Tenant (`is_root_tenant`).
+pub async fn is_caller_root_master_admin(
+    state: &IamAppState,
+    caller: &ResolvedCaller,
+) -> Result<bool, KernelError> {
+    let Some(pid) = caller.principal_id else {
+        return Ok(false);
+    };
+    let Some(caller_tenant) = state
+        .tenant_repo
+        .find_tenant_by_id(caller.tenant_id)
+        .await?
+    else {
+        return Ok(false);
+    };
+    if !caller_tenant.is_root_tenant {
+        return Ok(false);
+    }
+    let admin_capable =
+        caller.token_format == "phantom_opaque" || caller.scopes.iter().any(|s| s == "iam:admin");
+    if !admin_capable {
+        return Ok(false);
+    }
+    is_principal_tenant_admin(state, caller_tenant.id, &caller_tenant.slug, pid).await
+}
+
 /// Verifies whether an already-authenticated `caller` holds at least one of `allowed_scopes`
 /// OR holds the Zanzibar `tenant:{slug}#admin` relation on `target_tenant_id`.
 pub async fn caller_has_scope_or_tenant_admin(
@@ -49,8 +75,6 @@ pub async fn caller_has_scope_or_tenant_admin(
     {
         return Ok(true);
     }
-    // Only interactive first-party Phantom sessions fall back to Zanzibar `tenant#admin`;
-    // delegated OAuth 2.1 / RFC 8693 Bearer tokens are strictly bounded by their signed `scope` claim!
     if caller.token_format == "phantom_opaque"
         && let Some(pid) = caller.principal_id
         && let Some(tenant) = state
@@ -63,8 +87,8 @@ pub async fn caller_has_scope_or_tenant_admin(
     Ok(false)
 }
 
-/// Authenticates caller strictly for `target_tenant_id` (`403` on cross-tenant IDOR)
-/// AND enforces `allowed_scopes` or Zanzibar `tenant:{slug}#admin` (`403` on vertical escalation).
+/// Authenticates caller for `target_tenant_id` (allowing an authenticated Root Master Tenant admin
+/// to manage child tenants, while strictly blocking non-root cross-tenant IDOR with `403`).
 pub async fn authorize_tenant_scope(
     state: &IamAppState,
     headers: &HeaderMap,
@@ -73,14 +97,19 @@ pub async fn authorize_tenant_scope(
     allowed_scopes: &[&str],
     cid: CorrelationId,
 ) -> Result<ResolvedCaller, HttpApiError> {
-    let caller = authenticate_request(
-        state,
-        headers,
-        Some(target_tenant_id),
-        require_hybrid_pqc,
-        cid,
-    )
-    .await?;
+    let caller = authenticate_request(state, headers, None, require_hybrid_pqc, cid).await?;
+    if caller.tenant_id != target_tenant_id {
+        let root_ok = is_caller_root_master_admin(state, &caller)
+            .await
+            .map_err(|e| HttpApiError::new(e, cid))?;
+        if !root_ok {
+            return Err(HttpApiError::new(
+                KernelError::Forbidden("cross-tenant access rejected".to_owned()),
+                cid,
+            ));
+        }
+        return Ok(caller);
+    }
     let authorized =
         caller_has_scope_or_tenant_admin(state, &caller, target_tenant_id, allowed_scopes)
             .await

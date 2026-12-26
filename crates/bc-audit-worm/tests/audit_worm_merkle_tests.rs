@@ -10,7 +10,9 @@ use bc_audit_worm::{
     generate_merkle_inclusion_proof, verify_audit_hash_chain, verify_merkle_inclusion_proof,
 };
 use chrono::Utc;
-use iam_pqc_sdk::{WormBatchAnchorProof, verify_worm_batch_anchor_proof};
+use iam_pqc_sdk::{
+    WormBatchAnchorProof, verify_worm_batch_anchor_proof, verify_worm_payload_receipt_pinned,
+};
 use kernel_pqc::{HybridSigner, MLDSA65_SIG_LEN, SLH_DSA_SHAKE_128F_SIG_LEN, WormAnchorSigner};
 use kernel_types::{CorrelationId, PrincipalId, TenantId};
 
@@ -77,25 +79,38 @@ async fn hash_chain_merkle_tree_and_slh_dsa_worm_anchor_roundtrip_and_tamper_det
     assert_eq!(a.mldsa65_sig.len(), MLDSA65_SIG_LEN);
     assert_eq!(a.slh_dsa_shake_128f_sig.len(), SLH_DSA_SHAKE_128F_SIG_LEN);
 
-    // Offline verification via iam-pqc-sdk succeeds and rejects tampered Merkle root
+    // F-05: Offline verification built purely from WormAnchorSummary (/api/v1/tenants/{id}/audit/anchors)
+    let summary = a.to_summary();
+    assert_eq!(summary.event_count, 5);
+    assert_eq!(summary.slh_dsa_pub_b64u, slh_signer.public_key_b64u());
     let sdk_proof = WormBatchAnchorProof {
-        tenant_id: a.tenant_id,
-        first_seq: a.first_seq,
-        last_seq: a.last_seq,
-        event_count: a.event_count,
-        first_event_sha3_256: a.first_event_sha3_256.clone(),
-        last_event_sha3_256: a.last_event_sha3_256.clone(),
-        prev_anchor_merkle_root: a.prev_anchor_merkle_root.clone(),
-        merkle_root_sha3_256: a.merkle_root_sha3_256.clone(),
-        hybrid_sig_key_id: a.hybrid_sig_key_id.clone(),
-        ed25519_sig_b64u: URL_SAFE_NO_PAD.encode(&a.ed25519_sig),
-        mldsa65_sig_b64u: URL_SAFE_NO_PAD.encode(&a.mldsa65_sig),
-        slh_dsa_key_id: a.slh_dsa_key_id.clone(),
-        slh_dsa_pub_b64u: slh_signer.public_key_b64u(),
-        slh_dsa_sig_b64u: URL_SAFE_NO_PAD.encode(&a.slh_dsa_shake_128f_sig),
+        tenant_id: summary.tenant_id,
+        first_seq: summary.first_seq,
+        last_seq: summary.last_seq,
+        event_count: summary.event_count,
+        first_event_sha3_256: summary.first_event_sha3_256,
+        last_event_sha3_256: summary.last_event_sha3_256,
+        prev_anchor_merkle_root: summary.prev_anchor_merkle_root,
+        merkle_root_sha3_256: summary.merkle_root_sha3_256,
+        hybrid_sig_key_id: summary.hybrid_sig_key_id,
+        ed25519_sig_b64u: summary.ed25519_sig_b64u,
+        mldsa65_sig_b64u: summary.mldsa65_sig_b64u,
+        slh_dsa_key_id: summary.slh_dsa_key_id,
+        slh_dsa_pub_b64u: summary.slh_dsa_pub_b64u.clone(),
+        slh_dsa_sig_b64u: summary.slh_dsa_sig_b64u,
     };
     let jwk = hybrid_signer.verifying_key().to_composite_jwk();
     verify_worm_batch_anchor_proof(&sdk_proof, &jwk, &slh_signer.public_key_b64u()).unwrap();
+    assert_eq!(
+        URL_SAFE_NO_PAD
+            .decode(&summary.slh_dsa_pub_b64u)
+            .unwrap()
+            .len(),
+        32
+    );
+    let receipt = slh_signer.anchor_payload(b"audit-worm-receipt").unwrap();
+    verify_worm_payload_receipt_pinned(b"audit-worm-receipt", &receipt, &summary.slh_dsa_pub_b64u)
+        .unwrap();
 
     // Watermark verified: subsequent poll returns 0 unanchored records
     assert!(repo.fetch_unanchored_batch(100).await.unwrap().is_empty());

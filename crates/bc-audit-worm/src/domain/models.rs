@@ -141,6 +141,7 @@ pub struct NewSlhDsaWormAnchor {
     pub ed25519_sig: Vec<u8>,
     pub mldsa65_sig: Vec<u8>,
     pub slh_dsa_key_id: String,
+    pub slh_dsa_pub_b64u: String,
     pub slh_dsa_suite: String,
     pub slh_dsa_shake_128f_sig: Vec<u8>,
     pub external_worm_object_uri: Option<String>,
@@ -162,6 +163,7 @@ pub struct WormAnchorRecord {
     pub ed25519_sig: Vec<u8>,
     pub mldsa65_sig: Vec<u8>,
     pub slh_dsa_key_id: String,
+    pub slh_dsa_pub_b64u: String,
     pub slh_dsa_suite: String,
     pub slh_dsa_shake_128f_sig: Vec<u8>,
     pub external_worm_object_uri: Option<String>,
@@ -176,8 +178,16 @@ impl WormAnchorRecord {
             tenant_id: self.tenant_id,
             first_seq: self.first_seq,
             last_seq: self.last_seq,
+            event_count: self.event_count,
+            first_event_sha3_256: self.first_event_sha3_256.clone(),
+            last_event_sha3_256: self.last_event_sha3_256.clone(),
+            prev_anchor_merkle_root: self.prev_anchor_merkle_root.clone(),
             merkle_root_sha3_256: self.merkle_root_sha3_256.clone(),
             hybrid_sig_key_id: self.hybrid_sig_key_id.clone(),
+            ed25519_sig_b64u: URL_SAFE_NO_PAD.encode(&self.ed25519_sig),
+            mldsa65_sig_b64u: URL_SAFE_NO_PAD.encode(&self.mldsa65_sig),
+            slh_dsa_key_id: self.slh_dsa_key_id.clone(),
+            slh_dsa_pub_b64u: self.slh_dsa_pub_b64u.clone(),
             slh_dsa_suite: self.slh_dsa_suite.clone(),
             slh_dsa_sig_b64u: URL_SAFE_NO_PAD.encode(&self.slh_dsa_shake_128f_sig),
             anchored_at: self.anchored_at,
@@ -185,7 +195,7 @@ impl WormAnchorRecord {
     }
 }
 
-/// OpenAPI v1 summary DTO (`openapi-v1.yaml#/components/schemas/WormAnchorSummary`).
+/// OpenAPI v1 summary & offline verification proof DTO (`openapi-v1.yaml#/components/schemas/WormAnchorSummary`, `F-05`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WormAnchorSummary {
@@ -193,8 +203,17 @@ pub struct WormAnchorSummary {
     pub tenant_id: TenantId,
     pub first_seq: i64,
     pub last_seq: i64,
+    pub event_count: i32,
+    pub first_event_sha3_256: String,
+    pub last_event_sha3_256: String,
+    pub prev_anchor_merkle_root: String,
     pub merkle_root_sha3_256: String,
     pub hybrid_sig_key_id: String,
+    pub ed25519_sig_b64u: String,
+    pub mldsa65_sig_b64u: String,
+    pub slh_dsa_key_id: String,
+    #[serde(default)]
+    pub slh_dsa_pub_b64u: String,
     pub slh_dsa_suite: String,
     pub slh_dsa_sig_b64u: String,
     pub anchored_at: DateTime<Utc>,

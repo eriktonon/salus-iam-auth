@@ -19,7 +19,7 @@ use crate::application::key_lifecycle::{
 };
 use crate::domain::models::{
     AppKind, ClientAppRecord, NewClientApp, NewTenantWithKeys, RotateTenantKeysInput,
-    TenantBotDefenseMode, TenantRecord, validate_new_client_app,
+    TenantBotDefenseMode, TenantRecord, default_true, validate_new_client_app_with_mode,
 };
 use crate::domain::ports::TenantRepository;
 
@@ -34,7 +34,7 @@ pub struct ProvisionTenantRequest {
     pub bot_defense_mode: TenantBotDefenseMode,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RegisterClientAppRequest {
     pub tenant_id: TenantId,
     pub name: String,
@@ -45,6 +45,12 @@ pub struct RegisterClientAppRequest {
     pub allowed_grant_types: Vec<String>,
     pub allowed_scopes: Vec<String>,
     pub require_pqc_token_exchange: bool,
+    #[serde(default)]
+    pub require_dpop: bool,
+    #[serde(default = "default_true")]
+    pub first_party_skip_consent: bool,
+    #[serde(default)]
+    pub allow_http_redirect_uris: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -66,6 +72,7 @@ pub struct KeyRotationOutcome {
 pub struct TenantLifecycleService {
     repo: Arc<dyn TenantRepository>,
     envelope_vault: Arc<PqcEnvelopeVault>,
+    allow_http_redirect_uris: bool,
 }
 
 impl TenantLifecycleService {
@@ -74,7 +81,14 @@ impl TenantLifecycleService {
         Self {
             repo,
             envelope_vault,
+            allow_http_redirect_uris: false,
         }
+    }
+
+    #[must_use]
+    pub const fn with_allow_http_redirect_uris(mut self, allow: bool) -> Self {
+        self.allow_http_redirect_uris = allow;
+        self
     }
 
     pub async fn provision_tenant(
@@ -146,6 +160,7 @@ impl TenantLifecycleService {
             }
         };
 
+        let allow_http = self.allow_http_redirect_uris || req.allow_http_redirect_uris;
         let new_app = NewClientApp {
             id: AppId::new(),
             tenant_id: req.tenant_id,
@@ -162,8 +177,11 @@ impl TenantLifecycleService {
             allowed_audiences: Vec::new(),
             access_token_ttl_seconds: 300,
             require_pqc_token_exchange: req.require_pqc_token_exchange,
+            require_dpop: req.require_dpop,
+            first_party_skip_consent: req.first_party_skip_consent,
+            allow_http_redirect_uris: allow_http,
         };
-        validate_new_client_app(&new_app)?;
+        validate_new_client_app_with_mode(&new_app, allow_http)?;
         let app = self.repo.create_client_app(new_app).await?;
         Ok(ClientAppProvisioned {
             app,
@@ -230,25 +248,25 @@ impl TenantLifecycleService {
 
     pub async fn serve_standard_jwks(
         &self,
-        tenant_slug: &str,
+        slug: &str,
     ) -> Result<StandardJwksDocument, KernelError> {
-        let tenant = self
+        let t = self
             .repo
-            .find_tenant_by_slug(tenant_slug)
+            .find_tenant_by_slug(slug)
             .await?
-            .ok_or_else(|| KernelError::NotFound(format!("tenant '{tenant_slug}' not found")))?;
-        let keys = self.repo.list_verifying_keys(tenant.id).await?;
-        Ok(build_standard_jwks(&keys))
+            .ok_or_else(|| KernelError::NotFound(format!("tenant '{slug}' not found")))?;
+        Ok(build_standard_jwks(
+            &self.repo.list_verifying_keys(t.id).await?,
+        ))
     }
 
-    pub async fn serve_pqc_jwks(&self, tenant_slug: &str) -> Result<PqcJwksDocument, KernelError> {
-        let tenant = self
+    pub async fn serve_pqc_jwks(&self, slug: &str) -> Result<PqcJwksDocument, KernelError> {
+        let t = self
             .repo
-            .find_tenant_by_slug(tenant_slug)
+            .find_tenant_by_slug(slug)
             .await?
-            .ok_or_else(|| KernelError::NotFound(format!("tenant '{tenant_slug}' not found")))?;
-        let keys = self.repo.list_verifying_keys(tenant.id).await?;
-        Ok(build_pqc_jwks(&keys))
+            .ok_or_else(|| KernelError::NotFound(format!("tenant '{slug}' not found")))?;
+        Ok(build_pqc_jwks(&self.repo.list_verifying_keys(t.id).await?))
     }
 
     pub async fn export_cbom(

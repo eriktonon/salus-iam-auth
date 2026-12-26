@@ -13,7 +13,10 @@ use crate::domain::models::{BotAttestationTicket, DefenseTier, ProtectedAction};
 
 type HmacSha256 = Hmac<Sha256>;
 
-/// Stateless server-side `HMAC-SHA256` authority for Tier 0 nonces & `BotAttestationTicket`s (`AD-05`).
+/// Hard ceiling (`125s`) on stateless challenge nonce TTL (`F-20`).
+pub const MAX_STATELESS_NONCE_TTL_SECS: i64 = 125;
+
+/// Stateless server-side `HMAC-SHA256` authority for Tier 0 nonces & `BotAttestationTicket`s (`AD-05`, `F-01`).
 pub struct HmacChallengeAuthority {
     secret: Zeroizing<Vec<u8>>,
 }
@@ -36,38 +39,54 @@ impl HmacChallengeAuthority {
         })
     }
 
-    /// Generates `(nonce_b64u, hmac_tag_b64u)` bound to `(tenant_id, challenge_id, action, exp_ts)`.
+    /// Generates `(nonce_b64u, hmac_tag_b64u)` bound to `(tenant_id, challenge_id, action, required_tier, exp_ts)` (`F-01`).
     pub fn issue_stateless_nonce(
         &self,
         tenant_id: TenantId,
         challenge_id: Uuid,
         action: ProtectedAction,
+        required_tier: DefenseTier,
         expires_at: DateTime<Utc>,
     ) -> Result<(String, String), KernelError> {
         let mut raw_rand = [0u8; 24];
         fill_os_random(&mut raw_rand);
         let nonce_b64u = format!(
-            "{}.{}",
+            "{}.{}.{}",
             expires_at.timestamp(),
+            required_tier.as_str(),
             URL_SAFE_NO_PAD.encode(raw_rand)
         );
-        let tag_b64u = self.compute_nonce_tag(tenant_id, challenge_id, action, &nonce_b64u)?;
+        let tag_b64u =
+            self.compute_nonce_tag(tenant_id, challenge_id, action, required_tier, &nonce_b64u)?;
         Ok((nonce_b64u, tag_b64u))
     }
 
-    /// Verifies `HMAC-SHA256` tag in `O(1)` constant time (`subtle::ConstantTimeEq`) + expiry window.
+    /// Verifies `HMAC-SHA256` tag in `O(1)` constant time (`subtle::ConstantTimeEq`), `<= 125s` expiry ceiling (`F-20`),
+    /// and enforces `proof_tier >= required_tier` so lower-tier proofs cannot satisfy elevated challenges (`F-01`).
+    #[allow(clippy::too_many_arguments)]
     pub fn verify_stateless_nonce(
         &self,
         tenant_id: TenantId,
         challenge_id: Uuid,
         action: ProtectedAction,
+        proof_tier: DefenseTier,
         nonce_b64u: &str,
         provided_tag_b64u: &str,
         now: DateTime<Utc>,
     ) -> Result<DateTime<Utc>, KernelError> {
-        let (exp_str, _) = nonce_b64u
-            .split_once('.')
-            .ok_or_else(|| KernelError::Unauthorized("malformed challenge nonce".to_owned()))?;
+        let mut segs = nonce_b64u.split('.');
+        let (Some(exp_str), Some(tier_str), Some(rand_part), None) =
+            (segs.next(), segs.next(), segs.next(), segs.next())
+        else {
+            return Err(KernelError::Unauthorized(
+                "malformed challenge nonce".to_owned(),
+            ));
+        };
+        if rand_part.is_empty() {
+            return Err(KernelError::Unauthorized(
+                "malformed challenge nonce entropy".to_owned(),
+            ));
+        }
         let exp_ts: i64 = exp_str
             .parse()
             .map_err(|_| KernelError::Unauthorized("invalid challenge nonce expiry".to_owned()))?;
@@ -75,8 +94,10 @@ impl HmacChallengeAuthority {
             .timestamp_opt(exp_ts, 0)
             .single()
             .ok_or_else(|| KernelError::Unauthorized("nonce timestamp out of range".to_owned()))?;
+        let required_tier = DefenseTier::parse(tier_str)?;
 
-        let expected_tag = self.compute_nonce_tag(tenant_id, challenge_id, action, nonce_b64u)?;
+        let expected_tag =
+            self.compute_nonce_tag(tenant_id, challenge_id, action, required_tier, nonce_b64u)?;
         let provided_bytes = URL_SAFE_NO_PAD
             .decode(provided_tag_b64u)
             .map_err(|_| KernelError::Unauthorized("invalid nonce hmac encoding".to_owned()))?;
@@ -92,6 +113,21 @@ impl HmacChallengeAuthority {
         if now >= exp_dt {
             return Err(KernelError::Unauthorized(
                 "challenge nonce expired".to_owned(),
+            ));
+        }
+        if exp_dt > now + Duration::seconds(MAX_STATELESS_NONCE_TTL_SECS) {
+            return Err(KernelError::Unauthorized(
+                "challenge nonce expiry exceeds 125s ceiling".to_owned(),
+            ));
+        }
+        if proof_tier < required_tier {
+            return Err(KernelError::forbidden_code(
+                "BOT_ATTESTATION_REQUIRED",
+                format!(
+                    "challenge requires at least '{}', but proof only satisfies '{}'",
+                    required_tier.as_str(),
+                    proof_tier.as_str()
+                ),
             ));
         }
         Ok(exp_dt)
@@ -152,16 +188,7 @@ impl HmacChallengeAuthority {
         let exp_ts: i64 = segs[2]
             .parse()
             .map_err(|_| KernelError::Unauthorized("invalid attestation exp".to_owned()))?;
-        let tier = match segs[3] {
-            "tier0_nonce" => DefenseTier::Tier0Nonce,
-            "tier1_offline_attest" => DefenseTier::Tier1OfflineAttest,
-            "tier2_external_opt" => DefenseTier::Tier2ExternalOpt,
-            _ => {
-                return Err(KernelError::Unauthorized(
-                    "invalid attestation tier".to_owned(),
-                ));
-            }
-        };
+        let tier = DefenseTier::parse(segs[3])?;
         let expires_at = Utc
             .timestamp_opt(exp_ts, 0)
             .single()
@@ -202,11 +229,13 @@ impl HmacChallengeAuthority {
         tenant_id: TenantId,
         challenge_id: Uuid,
         action: ProtectedAction,
+        required_tier: DefenseTier,
         nonce_b64u: &str,
     ) -> Result<String, KernelError> {
         let msg = format!(
-            "sovereign-iam-nonce-v1|{tenant_id}|{challenge_id}|{}|{nonce_b64u}",
-            action.as_str()
+            "sovereign-iam-nonce-v2|{tenant_id}|{challenge_id}|{}|{}|{nonce_b64u}",
+            action.as_str(),
+            required_tier.as_str()
         );
         let raw = self.compute_raw_hmac(msg.as_bytes())?;
         Ok(URL_SAFE_NO_PAD.encode(raw))

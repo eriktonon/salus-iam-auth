@@ -15,7 +15,8 @@ use kernel_types::{CorrelationId, KernelError, PrincipalId, SessionId, TenantId}
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::auth_bearer::verify_bearer_caller;
+use crate::auth_bearer::verify_token_caller;
+use crate::auth_dpop::extract_bearer_or_dpop_access_token;
 use crate::config::IamServerConfig;
 use crate::state::IamAppState;
 
@@ -58,8 +59,6 @@ fn is_trusted_proxy_peer(socket_ip: IpAddr, cfg: &IamServerConfig) -> bool {
             .any(|cidr| ip_matches_cidr(socket_ip, cidr))
 }
 
-/// Resolves client IP securely: ignores `X-Real-Ip` / `X-Forwarded-For` unless `IAM_TRUST_PROXY_HEADERS=true`
-/// AND the TCP socket peer matches `trusted_proxy_cidrs` (`[F-05]`).
 #[must_use]
 pub fn extract_client_ip(
     peer: Option<PeerClientIp>,
@@ -151,12 +150,12 @@ pub async fn enforce_bot_defense_gate(
         attestation_header: att_hdr,
         now: Utc::now(),
     };
-    let verdict = state
+    match state
         .bot_defense
         .evaluate_request(&ctx)
         .await
-        .map_err(|e| HttpApiError::new(e, cid))?;
-    match verdict {
+        .map_err(|e| HttpApiError::new(e, cid))?
+    {
         DefenseVerdict::AllowTier0 { .. } | DefenseVerdict::AllowAttested { .. } => {
             state
                 .metrics
@@ -186,7 +185,7 @@ pub async fn enforce_bot_defense_gate(
     }
 }
 
-/// Authenticates `PhantomSessionCookie`, 3-part `EdDSA` Bearer, or 4-part `HybridPqc` Bearer.
+/// Authenticates `PhantomSessionCookie`, `Authorization: Bearer`, or `Authorization: DPoP` (`AD-04`, `AD-11`, `AD-12`).
 pub async fn authenticate_request(
     state: &IamAppState,
     headers: &HeaderMap,
@@ -202,7 +201,7 @@ pub async fn authenticate_request(
     {
         if require_hybrid_pqc {
             return Err(HttpApiError::new(
-                KernelError::Forbidden("endpoint requires 4-part HybridPqcBearer token".to_owned()),
+                KernelError::Forbidden("endpoint requires PQC access token".to_owned()),
                 cid,
             ));
         }
@@ -244,20 +243,16 @@ pub async fn authenticate_request(
         });
     }
 
-    let raw_bearer = headers
-        .get(http::header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|s| s.strip_prefix("Bearer "))
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| {
-            HttpApiError::new(
-                KernelError::Unauthorized("missing Cookie or Bearer authorization".to_owned()),
-                cid,
-            )
-        })?;
-
-    verify_bearer_caller(state, raw_bearer, expected_tenant, require_hybrid_pqc, cid).await
+    let (raw_token, dpop_jkt) = extract_bearer_or_dpop_access_token(state, headers, None, cid)?;
+    verify_token_caller(
+        state,
+        &raw_token,
+        dpop_jkt.as_deref(),
+        expected_tenant,
+        require_hybrid_pqc,
+        cid,
+    )
+    .await
 }
 
 pub async fn record_audit_best_effort(
@@ -285,7 +280,10 @@ pub async fn record_audit_best_effort(
             target_type,
             target_id,
             client_ip: None,
-            transport_pqc_suite: Some(SUITE_TLS_HYBRID.to_owned()),
+            transport_pqc_suite: state
+                .config
+                .tls_enabled
+                .then(|| SUITE_TLS_HYBRID.to_owned()),
             correlation_id: cid,
             traceparent: None,
             event_payload: serde_json::json!({}),

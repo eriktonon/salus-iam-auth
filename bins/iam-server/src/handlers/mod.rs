@@ -4,7 +4,13 @@ pub mod authz_audit;
 pub mod client_apps;
 pub mod defense_discovery;
 pub mod federation_scim;
+pub mod hosted_consent;
+pub mod hosted_login;
+pub(crate) mod hosted_par;
 pub mod oauth21;
+pub mod oauth21_tokens;
+pub mod oidc_discovery;
+pub mod oidc_userinfo;
 pub mod passkeys;
 pub mod probes_pqc;
 pub mod scim;
@@ -20,9 +26,10 @@ use axum::middleware;
 use axum::routing::{delete, get, patch, post, put};
 use kernel_observability::correlation_middleware;
 
+use crate::auth_dpop::dpop_request_meta_middleware;
 use crate::state::IamAppState;
 
-/// Builds the full `:8460` REST / OIDC / OAuth 2.1 / SCIM 2.0 / AuthZ Axum router (`openapi-v1.yaml`).
+/// Builds the full `:8460` REST / OIDC / OAuth 2.1 / Hosted UI / SCIM 2.0 / AuthZ Axum router.
 pub fn build_rest_router(state: Arc<IamAppState>) -> Router {
     Router::new()
         .route("/health", get(probes_pqc::get_health))
@@ -60,15 +67,23 @@ pub fn build_rest_router(state: Arc<IamAppState>) -> Router {
         )
         .route(
             "/t/{tenant_slug}/.well-known/openid-configuration",
-            get(defense_discovery::get_oidc_discovery),
+            get(oidc_discovery::get_oidc_discovery),
         )
         .route(
             "/t/{tenant_slug}/.well-known/jwks.json",
-            get(defense_discovery::get_standard_jwks),
+            get(oidc_discovery::get_standard_jwks),
         )
         .route(
             "/t/{tenant_slug}/.well-known/pqc-jwks.json",
-            get(defense_discovery::get_pqc_jwks),
+            get(oidc_discovery::get_pqc_jwks),
+        )
+        .route(
+            "/t/{tenant_slug}/login",
+            get(hosted_login::get_hosted_login).post(hosted_login::post_hosted_login),
+        )
+        .route(
+            "/t/{tenant_slug}/consent",
+            get(hosted_consent::get_hosted_consent).post(hosted_consent::post_hosted_consent),
         )
         .route(
             "/t/{tenant_slug}/authn/register",
@@ -96,12 +111,24 @@ pub fn build_rest_router(state: Arc<IamAppState>) -> Router {
             "/t/{tenant_slug}/authn/passkeys/authenticate/finish",
             post(passkeys::finish_passkey_auth),
         )
+        .merge(oauth_scim_and_authz_routes())
+        .layer(middleware::from_fn(correlation_middleware))
+        .layer(middleware::from_fn(dpop_request_meta_middleware))
+        .with_state(state)
+}
+
+fn oauth_scim_and_authz_routes() -> Router<Arc<IamAppState>> {
+    Router::new()
         .route("/t/{tenant_slug}/oauth2/par", post(oauth21::handle_par))
         .route(
             "/t/{tenant_slug}/oauth2/authorize",
             get(oauth21::handle_authorize),
         )
         .route("/t/{tenant_slug}/oauth2/token", post(oauth21::handle_token))
+        .route(
+            "/t/{tenant_slug}/oauth2/userinfo",
+            get(oidc_userinfo::handle_userinfo).post(oidc_userinfo::handle_userinfo),
+        )
         .route(
             "/t/{tenant_slug}/oauth2/introspect",
             post(oauth21::handle_introspect),
@@ -166,8 +193,6 @@ pub fn build_rest_router(state: Arc<IamAppState>) -> Router {
             "/api/v1/tenants/{tenant_id}/audit/anchors",
             get(audit::list_worm_audit_anchors),
         )
-        .layer(middleware::from_fn(correlation_middleware))
-        .with_state(state)
 }
 
 /// Builds the loopback `:8462` Prometheus metrics & health router.

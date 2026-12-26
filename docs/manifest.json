@@ -1,5 +1,5 @@
 {
-  "version": "1.0.0",
+  "version": "1.1.0",
   "default_slug": "introducao-e-arquitetura",
   "categories": [
     {
@@ -12,7 +12,7 @@
       "id": "operacao-e-deploy",
       "title": "Operação e Deploy",
       "order": 2,
-      "description": "Docker Compose, variáveis, backup, restore manual, TLS PQC, preflight, hardening, alertas, PostgreSQL e roadmap honesto."
+      "description": "Quickstart em 60s com salus-cli, Hosted Login, Docker Compose, variáveis, backup/restore verificado, TLS PQC, preflight, hardening, alertas, PostgreSQL e roadmap honesto."
     },
     {
       "id": "autenticacao-oauth-e-diretorio",
@@ -24,13 +24,13 @@
       "id": "criptografia-pos-quantica",
       "title": "Criptografia Pós-Quântica",
       "order": 4,
-      "description": "KATs, CBOM, Split-Token, envelope Vault, master seed, âncoras WORM SLH-DSA e verificação forense."
+      "description": "Padrão Auth 2027 (X-Wing, MAL-BIND v2, RFC 10073, RFC 9964 AKP, DPoP < 8 KB), KATs determinísticos, CBOM, Split-Token, envelope Vault e âncoras WORM SLH-DSA."
     },
     {
       "id": "integracao-de-produtos",
       "title": "Integração de Produtos",
       "order": 5,
-      "description": "Contrato RP/PEP, OIDC clássico, S2S com iam-pqc-sdk, Zanzibar, Wally West, Aegis e receitas SDK."
+      "description": "Contrato RP/PEP, OIDC clássico, S2S com iam-pqc-sdk, Zanzibar, Lastro (Go circl + Rust Agent DPoP), Wally West, Aegis e receitas SDK."
     },
     {
       "id": "referencia-api-e-seguranca",
@@ -123,12 +123,22 @@
     {
       "slug": "roadmap-limites-e-features",
       "title": "Roadmap, limites e features ainda não suportadas",
-      "summary": "Inventário único do que a v1.0.0 ainda não faz: TLS default off, restore sem script, master seed, S3 WORM, login federado, HTTP/3, HSM, Hosted Login UI e demais gaps.",
+      "summary": "Inventário único do que a v1.1.0 encerrou (Hosted Login, salus-cli, db-restore.sh, Auth 2027 PQC/DPoP) e do que permanece aberto (TLS default off, S3 WORM, redirect federado, HSM).",
       "category": "operacao-e-deploy",
       "order": 7,
       "file": "02-operacao-e-deploy/roadmap-limites-e-features.md",
       "reading_minutes": 8,
-      "tags": ["roadmap", "limites", "v1.0.0"]
+      "tags": ["roadmap", "limites", "v1.1.0"]
+    },
+    {
+      "slug": "quickstart-60s-salus-cli-e-hosted-login",
+      "title": "Quickstart em 60s com salus-cli, Local Sealed Vault e Hosted Login",
+      "summary": "Subida standalone sem Vault externo via salus quickstart init, docker-compose.quickstart.yml, bootstrap declarativo, Hosted Login WCAG 2.1 AA, DPoP e kat-bench.",
+      "category": "operacao-e-deploy",
+      "order": 8,
+      "file": "02-operacao-e-deploy/quickstart-60s-salus-cli-e-hosted-login.md",
+      "reading_minutes": 9,
+      "tags": ["quickstart", "salus-cli", "hosted-login", "local-vault", "v1.1.0"]
     },
     {
       "slug": "oauth21-par-pkce-refresh-e-introspect",
@@ -241,6 +251,16 @@
       "tags": ["worm", "forense", "slh-dsa", "sdk"]
     },
     {
+      "slug": "padrao-auth-2027-xwing-rfc10073-e-dpop",
+      "title": "Padrão Auth 2027: X-Wing, RFC 10073, RFC 9964 e DPoP Pós-Quântico",
+      "summary": "Dossiê científico e normativo da v1.1.0: X-Wing + NIST SP 800-227 MAL-BIND v2, RFC 10073 não-separável, RFC 9964 AKP, orçamento HTTP DPoP < 8 KB, COSE -49 e KATs determinísticos.",
+      "category": "criptografia-pos-quantica",
+      "order": 6,
+      "file": "04-criptografia-pos-quantica/padrao-auth-2027-xwing-rfc10073-e-dpop.md",
+      "reading_minutes": 14,
+      "tags": ["auth-2027", "x-wing", "rfc10073", "rfc9964", "dpop", "v1.1.0"]
+    },
+    {
       "slug": "contrato-consumidor-rp-e-pep",
       "title": "Contrato do consumidor RP e PEP",
       "summary": "Discovery por slug, três credenciais, verificação offline, AuthZ com Zookie e proibições do consumidor.",
@@ -282,13 +302,13 @@
     },
     {
       "slug": "wally-west-aegis-e-novos-produtos",
-      "title": "Wally West, Aegis e produtos novos",
-      "summary": "Consumidores existentes como RP/PEP. Variáveis WALLY_SALUS_* e ADR da fachada Salus.",
+      "title": "Wally West, Aegis, Lastro e produtos novos",
+      "summary": "Receita de referência Lastro (Go cloudflare/circl 28,4 µs + backup-agent Rust ML-DSA-65 DPoP + Four-Eyes OIDC), Wally West, Aegis e checklist RP/PEP.",
       "category": "integracao-de-produtos",
       "order": 5,
       "file": "05-integracao-de-produtos/wally-west-aegis-e-novos-produtos.md",
-      "reading_minutes": 8,
-      "tags": ["wally-west", "aegis", "rp", "pep"]
+      "reading_minutes": 10,
+      "tags": ["lastro", "wally-west", "aegis", "dpop", "rp", "pep"]
     },
     {
       "slug": "receitas-sdk-bff-oidc-s2s-botdefense",

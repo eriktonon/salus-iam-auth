@@ -1,0 +1,77 @@
+{
+  "root": {
+    "org_name": "Salus Community Quickstart Org",
+    "tenant_slug": "root",
+    "admin_email": "root-admin@community.example.internal",
+    "admin_display_name": "Salus Quickstart Root Admin",
+    "admin_password": null
+  },
+  "tenant": {
+    "slug": "acme",
+    "display_name": "Acme Cloud Native Demo Realm",
+    "allow_self_registration": true,
+    "session_ttl_seconds": 28800,
+    "bot_defense_mode": "sovereign_lan_offline"
+  },
+  "oidc_web_app": {
+    "name": "Acme Web Application",
+    "app_kind": "confidential_web",
+    "redirect_uris": [
+      "http://127.0.0.1:3000/api/auth/callback",
+      "http://localhost:3000/api/auth/callback"
+    ],
+    "allowed_grant_types": [
+      "authorization_code",
+      "refresh_token",
+      "urn:ietf:params:oauth:grant-type:token-exchange"
+    ],
+    "allowed_scopes": [
+      "openid",
+      "profile",
+      "email",
+      "acme:admin",
+      "acme:developer"
+    ],
+    "require_dpop": false,
+    "first_party_skip_consent": true
+  },
+  "s2s_pqc_app": {
+    "name": "Acme Zero-Trust PQC Microservice",
+    "app_kind": "s2s_pqc_service",
+    "redirect_uris": [],
+    "allowed_grant_types": [
+      "client_credentials",
+      "urn:ietf:params:oauth:grant-type:token-exchange"
+    ],
+    "allowed_scopes": [
+      "openid",
+      "acme:service",
+      "iam:authz:check"
+    ],
+    "require_dpop": true,
+    "first_party_skip_consent": true,
+    "default_audience": "acme-api"
+  },
+  "users": [
+    {
+      "email": "admin@acme.example.internal",
+      "display_name": "Acme Realm Administrator",
+      "role": "admin",
+      "permissions": [
+        "iam:admin",
+        "acme:admin",
+        "acme:developer"
+      ],
+      "password": null
+    },
+    {
+      "email": "developer@acme.example.internal",
+      "display_name": "Acme Platform Developer",
+      "role": "operator",
+      "permissions": [
+        "acme:developer"
+      ],
+      "password": null
+    }
+  ]
+}

@@ -12,15 +12,27 @@ pub fn sha256_hex_digest(raw: &str) -> String {
     hex::encode(Sha256::digest(raw.as_bytes()))
 }
 
-/// Builds a strict `HttpOnly; Secure; SameSite=Strict` Phantom cookie header (`~135 B`, zero PQC bloat).
+/// Builds a `HttpOnly; [Secure;] SameSite=Lax` Phantom cookie header (`F-13`, top-level OIDC SSO compatible).
+#[must_use]
+pub fn build_phantom_set_cookie_header_with_policy(
+    raw_token: &str,
+    max_age_seconds: i64,
+    secure: bool,
+) -> String {
+    let clamped_age = max_age_seconds.clamp(0, 86_400);
+    let secure_attr = if secure { "; Secure" } else { "" };
+    format!(
+        "{PHANTOM_SESSION_COOKIE_NAME}={raw_token}; Path=/; Max-Age={clamped_age}; HttpOnly{secure_attr}; SameSite=Lax"
+    )
+}
+
+/// Builds a strict `HttpOnly; Secure; SameSite=Lax` Phantom cookie header (`~117 B`, zero PQC bloat).
 pub fn build_phantom_set_cookie_header(
     raw_token_43chars: &str,
     max_age_seconds: i64,
 ) -> Result<String, KernelError> {
-    let clamped_age = max_age_seconds.clamp(0, 86_400);
-    let header = format!(
-        "{PHANTOM_SESSION_COOKIE_NAME}={raw_token_43chars}; Path=/; Max-Age={clamped_age}; HttpOnly; Secure; SameSite=Strict"
-    );
+    let header =
+        build_phantom_set_cookie_header_with_policy(raw_token_43chars, max_age_seconds, true);
     if header.len() > 180 {
         return Err(KernelError::Internal(format!(
             "Phantom Set-Cookie exceeded 180-byte budget ({} B)",
@@ -195,4 +207,15 @@ pub struct PasskeyCredentialRecord {
     pub label: String,
     pub status: String,
     pub created_at: DateTime<Utc>,
+}
+
+/// OIDC Core §5.1 / §5.4 standard profile, email, and directory group/role claims (`F-14`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OidcPrincipalClaims {
+    pub email: Option<String>,
+    pub email_verified: Option<bool>,
+    pub name: Option<String>,
+    pub preferred_username: Option<String>,
+    pub groups: Vec<String>,
+    pub roles: Vec<String>,
 }

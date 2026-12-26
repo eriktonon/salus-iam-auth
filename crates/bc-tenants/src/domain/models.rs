@@ -4,6 +4,10 @@ use kernel_types::{AppId, CorrelationId, KernelError, TenantId, validate_tenant_
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+pub use crate::domain::client_validation::{
+    default_true, validate_new_client_app, validate_new_client_app_with_mode, validate_redirect_uri,
+};
+
 pub const ALLOWED_OAUTH21_GRANTS: &[&str] = &[
     "authorization_code",
     "refresh_token",
@@ -167,7 +171,7 @@ impl NewTenantWithKeys {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NewClientApp {
     pub id: AppId,
     pub tenant_id: TenantId,
@@ -184,7 +188,15 @@ pub struct NewClientApp {
     pub allowed_audiences: Vec<String>,
     pub access_token_ttl_seconds: i32,
     pub require_pqc_token_exchange: bool,
+    #[serde(default)]
+    pub require_dpop: bool,
+    #[serde(default = "default_true")]
+    pub first_party_skip_consent: bool,
+    #[serde(default)]
+    pub allow_http_redirect_uris: bool,
 }
+
+pub type NewClientAppInput = NewClientApp;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClientAppRecord {
@@ -202,8 +214,14 @@ pub struct ClientAppRecord {
     pub allowed_scopes: Vec<String>,
     pub access_token_ttl_seconds: i32,
     pub require_pqc_token_exchange: bool,
+    #[serde(default)]
+    pub require_dpop: bool,
+    #[serde(default = "default_true")]
+    pub first_party_skip_consent: bool,
     pub created_at: DateTime<Utc>,
 }
+
+pub type ClientApp = ClientAppRecord;
 
 #[derive(Debug, Clone)]
 pub struct RotateTenantKeysInput {
@@ -212,77 +230,4 @@ pub struct RotateTenantKeysInput {
     pub grace_window_seconds: i32,
     pub replacement_next_key: SealedSigningKeyRecord,
     pub correlation_id: CorrelationId,
-}
-
-/// Enforces OAuth 2.1 strict PKCE `S256` and blocks legacy `implicit`/`password` grants (`AD-06`).
-pub fn validate_new_client_app(app: &NewClientApp) -> Result<(), KernelError> {
-    if !app.pkce_required || app.pkce_challenge_method != "S256" {
-        return Err(KernelError::unprocessable_code(
-            "PKCE_S256_MANDATORY",
-            "OAuth 2.1 strictly mandates pkce_required=true and pkce_challenge_method=S256",
-            None,
-        ));
-    }
-    if !(2..=80).contains(&app.name.trim().len()) {
-        return Err(KernelError::validation_field(
-            "name",
-            "must be 2..=80 chars",
-        ));
-    }
-    if app.allowed_grant_types.is_empty() {
-        return Err(KernelError::validation_field(
-            "allowed_grant_types",
-            "must contain at least one grant type",
-        ));
-    }
-    for grant in &app.allowed_grant_types {
-        if !ALLOWED_OAUTH21_GRANTS.contains(&grant.as_str()) {
-            return Err(KernelError::unprocessable_code(
-                "UNSUPPORTED_OAUTH21_GRANT",
-                format!("legacy or unsupported grant_type '{grant}' forbidden under OAuth 2.1"),
-                None,
-            ));
-        }
-    }
-    let uses_auth_code = app
-        .allowed_grant_types
-        .iter()
-        .any(|g| g == "authorization_code");
-    if uses_auth_code && app.redirect_uris.is_empty() {
-        return Err(KernelError::validation_field(
-            "redirect_uris",
-            "authorization_code grant requires at least one registered redirect_uri",
-        ));
-    }
-    for uri in &app.redirect_uris {
-        let u = uri.trim();
-        let valid_scheme = u.starts_with("https://")
-            || u.starts_with("http://127.0.0.1")
-            || u.starts_with("http://localhost")
-            || u.starts_with("http://[::1]");
-        if !valid_scheme || u.contains('#') {
-            return Err(KernelError::validation_field(
-                "redirect_uris",
-                "redirect_uri must use https:// or RFC 8252 loopback http:// without fragments",
-            ));
-        }
-    }
-    match app.app_kind {
-        AppKind::PublicSpaMobile if app.client_secret_hash.is_some() => {
-            return Err(KernelError::validation_field(
-                "client_secret",
-                "public SPA/mobile clients must not store a static client_secret",
-            ));
-        }
-        AppKind::ConfidentialWeb | AppKind::S2sPqcService
-            if app.client_secret_hash.is_none() && app.client_secret_vault_ref.is_none() =>
-        {
-            return Err(KernelError::validation_field(
-                "client_secret",
-                "confidential and S2S apps require a hashed secret or VaultRef",
-            ));
-        }
-        _ => {}
-    }
-    Ok(())
 }

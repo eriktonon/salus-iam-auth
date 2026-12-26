@@ -3,9 +3,10 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::{Deserialize, Serialize};
 use sha3::{Digest, Sha3_256};
 use slh_dsa::{Shake128f, Signature, SigningKey, VerifyingKey};
+use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
-use crate::application::seed::{derive_seed_32, fill_os_random};
+use crate::application::seed::{MIN_PQC_MASTER_SEED_BYTES, derive_seed_32, fill_os_random};
 use crate::domain::error::PqcError;
 use crate::domain::suites::{CTX_WORM_ANCHOR, SUITE_ANCHOR_SLH};
 
@@ -48,6 +49,12 @@ impl WormAnchorSigner {
         key_id: impl Into<String>,
         master_seed: &[u8],
     ) -> Result<Self, PqcError> {
+        if master_seed.len() < MIN_PQC_MASTER_SEED_BYTES {
+            return Err(PqcError::InvalidInput(format!(
+                "PQC master seed must be at least {MIN_PQC_MASTER_SEED_BYTES} bytes, got {}",
+                master_seed.len()
+            )));
+        }
         let kid = key_id.into();
         let salt = b"sovereign-iam-slh-dsa-master-v1";
         let s1 = derive_seed_32(salt, master_seed, format!("{kid}|sk_seed").as_bytes())?;
@@ -148,10 +155,27 @@ impl WormAnchorSigner {
         payload: &[u8],
         receipt: &WormAnchorReceipt,
     ) -> Result<(), PqcError> {
+        if receipt.suite_id != SUITE_ANCHOR_SLH {
+            return Err(PqcError::Verification(format!(
+                "unsupported WORM receipt suite_id '{}' (expected {SUITE_ANCHOR_SLH})",
+                receipt.suite_id
+            )));
+        }
+        let receipt_pub = URL_SAFE_NO_PAD
+            .decode(&receipt.slh_dsa_pub_b64u)
+            .map_err(|e| PqcError::Verification(format!("SLH-DSA pub b64u decode: {e}")))?;
+        if !bool::from(receipt_pub.as_slice().ct_eq(public_key_bytes)) {
+            return Err(PqcError::Verification(
+                "SLH-DSA public key mismatch against receipt".to_owned(),
+            ));
+        }
+
         let expected_blake3 = blake3::hash(payload);
         let expected_sha3 = Sha3_256::digest(payload);
-        if receipt.blake3_hex != expected_blake3.to_hex().as_str()
-            || receipt.sha3_256_hex != hex::encode(expected_sha3)
+        let exp_b3_hex = expected_blake3.to_hex();
+        let exp_s3_hex = hex::encode(expected_sha3);
+        if !bool::from(receipt.blake3_hex.as_bytes().ct_eq(exp_b3_hex.as_bytes()))
+            || !bool::from(receipt.sha3_256_hex.as_bytes().ct_eq(exp_s3_hex.as_bytes()))
         {
             return Err(PqcError::Verification(
                 "WORM digest mismatch (BLAKE3 or SHA3-256)".to_owned(),

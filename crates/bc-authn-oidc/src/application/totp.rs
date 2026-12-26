@@ -32,20 +32,40 @@ pub fn generate_totp_code_6(
     Ok(format!("{digits:06}"))
 }
 
+/// Verifies a 6-digit TOTP code across `[-1, 0, +1]` 30-second windows in constant time,
+/// returning the matched monotonic 30-second time-step counter for RFC 6238 §5.2 anti-replay (`F-15`).
+pub fn verify_totp_code_6_returning_step(
+    secret: &[u8],
+    code: &str,
+    now: DateTime<Utc>,
+) -> Result<Option<i64>, KernelError> {
+    if code.len() != 6 || !code.bytes().all(|b| b.is_ascii_digit()) {
+        return Ok(None);
+    }
+    let base_step = now.timestamp() / 30;
+    let mut matched = 0_u8;
+    let mut matched_step = 0_i64;
+    for offset in [-1_i64, 0, 1] {
+        let candidate = generate_totp_code_6(secret, now, offset)?;
+        let eq: u8 = candidate.as_bytes().ct_eq(code.as_bytes()).unwrap_u8();
+        let step = base_step.saturating_add(offset);
+        if eq == 1 {
+            matched_step = step;
+        }
+        matched |= eq;
+    }
+    if matched == 1 {
+        Ok(Some(matched_step))
+    } else {
+        Ok(None)
+    }
+}
+
 /// Verifies a 6-digit TOTP code across `[-1, 0, +1]` 30-second windows in constant time.
 pub fn verify_totp_code_6(
     secret: &[u8],
     code: &str,
     now: DateTime<Utc>,
 ) -> Result<bool, KernelError> {
-    if code.len() != 6 || !code.bytes().all(|b| b.is_ascii_digit()) {
-        return Ok(false);
-    }
-    let mut matched = 0_u8;
-    for offset in [-1_i64, 0, 1] {
-        let candidate = generate_totp_code_6(secret, now, offset)?;
-        let eq: u8 = candidate.as_bytes().ct_eq(code.as_bytes()).unwrap_u8();
-        matched |= eq;
-    }
-    Ok(matched == 1)
+    Ok(verify_totp_code_6_returning_step(secret, code, now)?.is_some())
 }

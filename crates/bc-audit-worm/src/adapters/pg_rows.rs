@@ -75,8 +75,38 @@ pub(crate) struct PgWormAnchorRow {
     pub anchored_at: DateTime<Utc>,
 }
 
+const SLH_PUB_URN_PREFIX: &str = "urn:salus:slh-dsa-pub:";
+const SLH_PUB_FRAG_DELIM: &str = "#slh_pub=";
+
+pub(crate) fn encode_worm_uri_with_slh_pub(
+    external_uri: Option<&str>,
+    slh_dsa_pub_b64u: &str,
+) -> Option<String> {
+    match (external_uri, slh_dsa_pub_b64u.is_empty()) {
+        (None, true) => None,
+        (None, false) => Some(format!("{SLH_PUB_URN_PREFIX}{slh_dsa_pub_b64u}")),
+        (Some(uri), true) => Some(uri.to_owned()),
+        (Some(uri), false) => Some(format!("{uri}{SLH_PUB_FRAG_DELIM}{slh_dsa_pub_b64u}")),
+    }
+}
+
+fn decode_worm_uri_and_slh_pub(raw: Option<String>) -> (Option<String>, String) {
+    let Some(val) = raw else {
+        return (None, String::new());
+    };
+    if let Some(pub_b64u) = val.strip_prefix(SLH_PUB_URN_PREFIX) {
+        return (None, pub_b64u.to_owned());
+    }
+    if let Some((uri, pub_b64u)) = val.split_once(SLH_PUB_FRAG_DELIM) {
+        return (Some(uri.to_owned()), pub_b64u.to_owned());
+    }
+    (Some(val), String::new())
+}
+
 impl From<PgWormAnchorRow> for WormAnchorRecord {
     fn from(r: PgWormAnchorRow) -> Self {
+        let (external_worm_object_uri, slh_dsa_pub_b64u) =
+            decode_worm_uri_and_slh_pub(r.external_worm_object_uri);
         Self {
             id: r.id,
             tenant_id: TenantId::from_uuid(r.tenant_id),
@@ -92,9 +122,10 @@ impl From<PgWormAnchorRow> for WormAnchorRecord {
             ed25519_sig: r.ed25519_sig,
             mldsa65_sig: r.mldsa65_sig,
             slh_dsa_key_id: r.slh_dsa_key_id,
+            slh_dsa_pub_b64u,
             slh_dsa_suite: r.slh_dsa_suite,
             slh_dsa_shake_128f_sig: r.slh_dsa_shake_128f_sig,
-            external_worm_object_uri: r.external_worm_object_uri,
+            external_worm_object_uri,
             anchored_at: r.anchored_at,
         }
     }

@@ -1,9 +1,14 @@
 use chrono::{DateTime, Utc};
+use kernel_pqc::JwtConfirmationClaim;
 use kernel_types::{PrincipalId, SessionId, TenantId};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-#[derive(Debug, Clone)]
+pub const fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OAuthClientContext {
     pub tenant_id: TenantId,
     pub tenant_slug: String,
@@ -16,6 +21,10 @@ pub struct OAuthClientContext {
     pub access_token_ttl_seconds: i64,
     pub refresh_token_ttl_seconds: i64,
     pub require_pqc_token_exchange: bool,
+    #[serde(default)]
+    pub require_dpop: bool,
+    #[serde(default = "default_true")]
+    pub first_party_skip_consent: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,9 +39,11 @@ pub struct ParRequestInput {
     pub nonce: Option<String>,
     pub code_challenge: String,
     pub code_challenge_method: String,
+    #[serde(default)]
+    pub dpop_jkt: Option<String>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ParRequestRecord {
     pub id: Uuid,
     pub tenant_id: TenantId,
@@ -45,8 +56,12 @@ pub struct ParRequestRecord {
     pub oidc_nonce: Option<String>,
     pub code_challenge_s256: String,
     pub code_challenge_method: String,
+    #[serde(default)]
+    pub dpop_jkt: Option<String>,
     pub expires_at: DateTime<Utc>,
 }
+
+pub type ParRecord = ParRequestRecord;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -55,7 +70,7 @@ pub struct ParCreatedOutput {
     pub expires_in: i64,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AuthorizeCodeInput {
     pub tenant_id: TenantId,
     pub principal_id: PrincipalId,
@@ -70,6 +85,8 @@ pub struct AuthorizeCodeInput {
     pub oidc_nonce: Option<String>,
     pub code_challenge: Option<String>,
     pub code_challenge_method: Option<String>,
+    #[serde(default)]
+    pub dpop_jkt: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -81,7 +98,7 @@ pub struct AuthorizeCodeIssued {
     pub expires_in: i64,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AuthorizationCodeRecord {
     pub id: Uuid,
     pub tenant_id: TenantId,
@@ -95,10 +112,14 @@ pub struct AuthorizationCodeRecord {
     pub amr: Vec<String>,
     pub code_challenge_s256: String,
     pub code_challenge_method: String,
+    #[serde(default)]
+    pub dpop_jkt: Option<String>,
     pub expires_at: DateTime<Utc>,
 }
 
-#[derive(Debug, Clone)]
+pub type AuthCodeRecord = AuthorizationCodeRecord;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RefreshTokenRecord {
     pub id: Uuid,
     pub tenant_id: TenantId,
@@ -111,6 +132,8 @@ pub struct RefreshTokenRecord {
     pub scope: String,
     pub amr: Vec<String>,
     pub rotation_generation: i32,
+    #[serde(default)]
+    pub dpop_jkt: Option<String>,
     pub expires_at: DateTime<Utc>,
 }
 
@@ -119,6 +142,8 @@ pub struct RotateRefreshInput {
     pub tenant_id: TenantId,
     pub client_id: String,
     pub presented_token_sha256: String,
+    pub presented_dpop_jkt: Option<String>,
+    pub require_dpop: bool,
     pub new_token_id: Uuid,
     pub new_token_sha256: String,
     pub ttl_seconds: i64,
@@ -133,6 +158,7 @@ pub enum RefreshRotationOutcome {
         principal_id: PrincipalId,
         revoked_count: u64,
     },
+    DpopMismatch,
     NotFoundOrExpired,
 }
 
@@ -173,6 +199,8 @@ pub struct TokenGrantInput {
     pub ttl_seconds: Option<i64>,
     pub delegation_id: Option<Uuid>,
     pub artifact_sha256: Option<String>,
+    #[serde(default)]
+    pub dpop_jkt: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -213,6 +241,8 @@ pub struct IntrospectionOutput {
     pub suite_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub artifact_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cnf: Option<JwtConfirmationClaim>,
 }
 
 impl IntrospectionOutput {
@@ -228,6 +258,19 @@ impl IntrospectionOutput {
             exp: None,
             suite_id: None,
             artifact_sha256: None,
+            cnf: None,
         }
     }
+}
+
+/// Remembered per-principal OIDC scope consent grant (`authn.oidc_consents`, `V9` / `AD-14`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OidcConsentRecord {
+    pub id: Uuid,
+    pub tenant_id: TenantId,
+    pub principal_id: PrincipalId,
+    pub client_id: String,
+    pub granted_scopes: String,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
 }

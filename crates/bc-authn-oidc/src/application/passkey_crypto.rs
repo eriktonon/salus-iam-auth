@@ -1,43 +1,63 @@
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::{DateTime, Duration, Utc};
-use kernel_pqc::fill_os_random;
+use ed25519_dalek::{Signature as EdSignature, VerifyingKey};
+use kernel_pqc::{MLDSA65_SIG_LEN, fill_os_random, verify_mldsa65_raw};
 use kernel_types::{KernelError, PrincipalId, SessionId, TenantId};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
+pub use crate::application::passkey_cose::{
+    DecodedPasskeyPublicKey, decode_cose_okp_ed25519_pubkey, decode_cose_passkey_pubkey,
+    encode_cose_akp_mldsa65_pubkey, encode_cose_okp_ed25519_pubkey,
+};
 use crate::domain::models::{
     IssuedPhantomCookie, NewPhantomSession, build_phantom_set_cookie_header, sha256_hex_digest,
 };
 use crate::domain::ports::AuthnRepository;
 
-const COSE_OKP_ED25519_PREFIX: [u8; 10] =
-    [0xa4, 0x01, 0x01, 0x03, 0x27, 0x20, 0x06, 0x21, 0x58, 0x20];
 pub const FLAG_USER_PRESENT: u8 = 0x01;
 pub const FLAG_USER_VERIFIED: u8 = 0x04;
 
-#[must_use]
-pub fn encode_cose_okp_ed25519_pubkey(ed25519_pub: &[u8; 32]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(42);
-    out.extend_from_slice(&COSE_OKP_ED25519_PREFIX);
-    out.extend_from_slice(ed25519_pub);
-    out
-}
-
-pub fn decode_cose_okp_ed25519_pubkey(cose: &[u8]) -> Result<[u8; 32], KernelError> {
-    if cose.len() == 42 && cose.starts_with(&COSE_OKP_ED25519_PREFIX) {
-        let mut pk = [0u8; 32];
-        pk.copy_from_slice(&cose[10..42]);
-        Ok(pk)
-    } else if cose.len() == 32 {
-        let mut pk = [0u8; 32];
-        pk.copy_from_slice(cose);
-        Ok(pk)
-    } else {
-        Err(KernelError::Unauthorized(
-            "unsupported WebAuthn COSE public key format (expected OKP Ed25519)".to_owned(),
-        ))
+/// Verifies either an `Ed25519` (`64 B`) or `ML-DSA-65` (`3309 B`) WebAuthn assertion signature (`F-16`).
+pub fn verify_passkey_signature(
+    pubkey: &DecodedPasskeyPublicKey,
+    signed_payload: &[u8],
+    sig_bytes: &[u8],
+) -> Result<Vec<String>, KernelError> {
+    match pubkey {
+        DecodedPasskeyPublicKey::Ed25519(pk_bytes) => {
+            let vk = VerifyingKey::from_bytes(pk_bytes)
+                .map_err(|_| KernelError::Unauthorized("invalid stored Passkey key".to_owned()))?;
+            let sig_arr: [u8; 64] = sig_bytes.try_into().map_err(|_| {
+                KernelError::Unauthorized("Ed25519 Passkey signature must be 64 B".to_owned())
+            })?;
+            vk.verify_strict(signed_payload, &EdSignature::from_bytes(&sig_arr))
+                .map_err(|_| {
+                    KernelError::Unauthorized(
+                        "Passkey Ed25519 cryptographic verification failed".to_owned(),
+                    )
+                })?;
+            Ok(vec!["passkey".to_owned(), "hwk".to_owned()])
+        }
+        DecodedPasskeyPublicKey::MlDsa65(pk_bytes) => {
+            if sig_bytes.len() != MLDSA65_SIG_LEN {
+                return Err(KernelError::Unauthorized(format!(
+                    "ML-DSA-65 Passkey signature must be {MLDSA65_SIG_LEN} B"
+                )));
+            }
+            verify_mldsa65_raw(pk_bytes, signed_payload, b"", sig_bytes).map_err(|_| {
+                KernelError::Unauthorized(
+                    "Passkey ML-DSA-65 cryptographic verification failed".to_owned(),
+                )
+            })?;
+            Ok(vec![
+                "passkey".to_owned(),
+                "hwk".to_owned(),
+                "pqc".to_owned(),
+            ])
+        }
     }
 }
 
@@ -91,7 +111,6 @@ pub(crate) fn verify_client_and_auth_data(
             "WebAuthn challenge mismatch".to_owned(),
         ));
     }
-
     let auth_raw = URL_SAFE_NO_PAD
         .decode(auth_data_b64u)
         .map_err(|_| KernelError::Unauthorized("invalid authenticatorData b64u".to_owned()))?;

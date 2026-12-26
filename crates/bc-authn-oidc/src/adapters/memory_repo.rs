@@ -5,53 +5,22 @@ use chrono::{DateTime, Utc};
 use kernel_types::{KernelError, PrincipalId, SessionId, TenantId};
 use uuid::Uuid;
 
-use crate::adapters::memory_oauth::{
-    mem_consume_auth_code, mem_consume_par, mem_revoke_all_principal, mem_revoke_refresh_by_hash,
-    mem_rotate_refresh,
-};
-use crate::adapters::memory_principals::{
-    mem_create_principal, mem_create_session, mem_find_passkey, mem_find_session,
-    mem_list_passkeys, mem_list_principals, mem_record_failed_login, mem_reset_failed_login,
-    mem_revoke_session, mem_save_passkey, mem_update_principal_admin,
-};
-use crate::adapters::memory_state::{AuthnMemoryState, StoredRefresh};
+use crate::adapters::memory_state::AuthnMemoryState;
+use crate::adapters::{memory_consents as mc, memory_oauth as mo, memory_principals as mp};
 use crate::domain::models::{
     AuthenticatedPrincipalView, NewPasskeyCredential, NewPhantomSession, NewPrincipalInput,
     PasskeyCredentialRecord, PhantomSessionRecord, PrincipalRecord, PrincipalStatus,
 };
 use crate::domain::oauth_models::{
-    AuthorizationCodeRecord, ParRequestRecord, RefreshRotationOutcome, RefreshTokenRecord,
-    RotateRefreshInput, TokenFormat,
+    AuthorizationCodeRecord, OidcConsentRecord, ParRequestRecord, RefreshRotationOutcome,
+    RefreshTokenRecord, RotateRefreshInput, TokenFormat,
 };
 use crate::domain::ports::AuthnRepository;
 
-/// Deterministic in-memory `AuthnRepository` implementing full OAuth 2.1, Passkey & SCIM kill semantics.
+/// Deterministic in-memory `AuthnRepository` implementing OAuth 2.1, DPoP, OIDC Consent & Passkeys.
 #[derive(Default)]
 pub struct InMemoryAuthnRepository {
-    state: RwLock<AuthnMemoryState>,
-}
-
-impl InMemoryAuthnRepository {
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    fn with_read<T>(&self, f: impl FnOnce(&AuthnMemoryState) -> T) -> Result<T, KernelError> {
-        let guard = self
-            .state
-            .read()
-            .map_err(|_| KernelError::Internal("authn lock poisoned".to_owned()))?;
-        Ok(f(&guard))
-    }
-
-    fn with_write<T>(&self, f: impl FnOnce(&mut AuthnMemoryState) -> T) -> Result<T, KernelError> {
-        let mut guard = self
-            .state
-            .write()
-            .map_err(|_| KernelError::Internal("authn lock poisoned".to_owned()))?;
-        Ok(f(&mut guard))
-    }
+    pub(crate) state: RwLock<AuthnMemoryState>,
 }
 
 #[async_trait]
@@ -60,239 +29,224 @@ impl AuthnRepository for InMemoryAuthnRepository {
         &self,
         input: NewPrincipalInput,
     ) -> Result<PrincipalRecord, KernelError> {
-        self.with_write(|s| mem_create_principal(s, input))?
+        self.w(|s| mp::mem_create_principal(s, input))?
     }
 
     async fn find_principal_with_hash(
         &self,
-        tenant_id: TenantId,
-        email_normalized: &str,
+        tid: TenantId,
+        email: &str,
     ) -> Result<Option<(PrincipalRecord, Option<String>)>, KernelError> {
-        self.with_read(|s| {
-            s.principals
-                .values()
-                .find(|(p, _)| p.tenant_id == tenant_id && p.email_normalized == email_normalized)
-                .cloned()
-        })
+        self.r(|s| mc::mem_find_principal_with_hash(s, tid, email))
     }
 
     async fn find_principal_by_id(
         &self,
-        tenant_id: TenantId,
-        principal_id: PrincipalId,
+        tid: TenantId,
+        pid: PrincipalId,
     ) -> Result<Option<PrincipalRecord>, KernelError> {
-        self.with_read(|s| {
-            s.principals
-                .get(&(tenant_id, principal_id))
-                .map(|(p, _)| p.clone())
-        })
+        self.r(|s| s.principals.get(&(tid, pid)).map(|(p, _)| p.clone()))
     }
 
     async fn list_principals(
         &self,
-        tenant_id: TenantId,
+        tid: TenantId,
         page: u32,
         limit: u32,
     ) -> Result<(Vec<PrincipalRecord>, u64), KernelError> {
-        self.with_read(|s| mem_list_principals(s, tenant_id, page, limit))
+        self.r(|s| mp::mem_list_principals(s, tid, page, limit))
     }
 
     async fn update_principal_admin(
         &self,
-        tenant_id: TenantId,
-        principal_id: PrincipalId,
-        display_name: Option<String>,
-        status: Option<PrincipalStatus>,
-        password_argon2id_hash: Option<String>,
+        tid: TenantId,
+        pid: PrincipalId,
+        name: Option<String>,
+        st: Option<PrincipalStatus>,
+        hash: Option<String>,
     ) -> Result<PrincipalRecord, KernelError> {
-        self.with_write(|s| {
-            mem_update_principal_admin(
-                s,
-                tenant_id,
-                principal_id,
-                display_name,
-                status,
-                password_argon2id_hash,
-            )
-        })?
+        self.w(|s| mp::mem_update_principal_admin(s, tid, pid, name, st, hash))?
     }
 
     async fn record_failed_login(
         &self,
-        tenant_id: TenantId,
-        principal_id: PrincipalId,
-        max_attempts: i16,
-        lockout_seconds: i64,
+        tid: TenantId,
+        pid: PrincipalId,
+        max: i16,
+        win: i64,
         now: DateTime<Utc>,
     ) -> Result<(), KernelError> {
-        self.with_write(|s| {
-            mem_record_failed_login(
-                s,
-                tenant_id,
-                principal_id,
-                max_attempts,
-                lockout_seconds,
-                now,
-            );
-        })
+        self.w(|s| mp::mem_record_failed_login(s, tid, pid, max, win, now))
     }
 
     async fn reset_failed_login(
         &self,
-        tenant_id: TenantId,
-        principal_id: PrincipalId,
+        tid: TenantId,
+        pid: PrincipalId,
         _now: DateTime<Utc>,
     ) -> Result<(), KernelError> {
-        self.with_write(|s| mem_reset_failed_login(s, tenant_id, principal_id))
+        self.w(|s| mp::mem_reset_failed_login(s, tid, pid))
+    }
+
+    async fn try_claim_totp_step(
+        &self,
+        tid: TenantId,
+        pid: PrincipalId,
+        step: i64,
+        _now: DateTime<Utc>,
+    ) -> Result<bool, KernelError> {
+        self.w(|s| mc::mem_try_claim_totp_step(s, tid, pid, step))?
+    }
+
+    async fn configure_principal_totp(
+        &self,
+        tid: TenantId,
+        pid: PrincipalId,
+        seed: Option<Vec<u8>>,
+    ) -> Result<(), KernelError> {
+        self.w(|s| mc::mem_configure_principal_totp(s, tid, pid, seed))?
     }
 
     async fn create_phantom_session(
         &self,
         input: NewPhantomSession,
     ) -> Result<PhantomSessionRecord, KernelError> {
-        self.with_write(|s| mem_create_session(s, input))
+        self.w(|s| mp::mem_create_session(s, input))
     }
 
     async fn find_active_session_by_hash(
         &self,
-        token_sha256: &str,
+        sha: &str,
         now: DateTime<Utc>,
     ) -> Result<Option<AuthenticatedPrincipalView>, KernelError> {
-        self.with_read(|s| mem_find_session(s, token_sha256, now))
+        self.r(|s| mp::mem_find_session(s, sha, now))
     }
 
-    async fn revoke_session(
-        &self,
-        tenant_id: TenantId,
-        session_id: SessionId,
-    ) -> Result<(), KernelError> {
-        self.with_write(|s| mem_revoke_session(s, tenant_id, session_id))
+    async fn revoke_session(&self, tid: TenantId, sid: SessionId) -> Result<(), KernelError> {
+        self.w(|s| mp::mem_revoke_session(s, tid, sid))
     }
 
     async fn save_webauthn_credential(
         &self,
         cred: NewPasskeyCredential,
     ) -> Result<PasskeyCredentialRecord, KernelError> {
-        self.with_write(|s| mem_save_passkey(s, cred))?
+        self.w(|s| mp::mem_save_passkey(s, cred))?
     }
 
     async fn list_webauthn_credentials(
         &self,
-        tenant_id: TenantId,
-        principal_id: PrincipalId,
+        tid: TenantId,
+        pid: PrincipalId,
     ) -> Result<Vec<PasskeyCredentialRecord>, KernelError> {
-        self.with_read(|s| mem_list_passkeys(s, tenant_id, principal_id))
+        self.r(|s| mp::mem_list_passkeys(s, tid, pid))
     }
 
     async fn find_webauthn_credential_by_b64u(
         &self,
-        tenant_id: TenantId,
-        credential_id_b64u: &str,
+        tid: TenantId,
+        cred_b64u: &str,
     ) -> Result<Option<PasskeyCredentialRecord>, KernelError> {
-        self.with_read(|s| mem_find_passkey(s, tenant_id, credential_id_b64u))
+        self.r(|s| mp::mem_find_passkey(s, tid, cred_b64u))
     }
 
     async fn update_webauthn_sign_count(
         &self,
-        tenant_id: TenantId,
-        credential_id: &[u8],
-        new_count: u32,
+        tid: TenantId,
+        cred_id: &[u8],
+        cnt: u32,
     ) -> Result<(), KernelError> {
-        self.with_write(|s| {
-            if let Some(c) = s
-                .passkeys
-                .iter_mut()
-                .find(|c| c.tenant_id == tenant_id && c.credential_id == credential_id)
-            {
-                c.sign_count = new_count;
-            }
-        })
+        self.w(|s| mc::mem_update_passkey_sign_count(s, tid, cred_id, cnt))
     }
 
     async fn store_par_request(&self, par: ParRequestRecord) -> Result<(), KernelError> {
-        self.with_write(|s| {
-            s.pars
-                .insert((par.tenant_id, par.request_uri.clone()), (par, false));
-        })
+        self.w(|s| mo::mem_store_par(s, par))
     }
 
     async fn consume_par_request(
         &self,
-        tenant_id: TenantId,
-        request_uri: &str,
+        tid: TenantId,
+        uri: &str,
         now: DateTime<Utc>,
     ) -> Result<Option<ParRequestRecord>, KernelError> {
-        self.with_write(|s| mem_consume_par(s, tenant_id, request_uri, now))
+        self.w(|s| mo::mem_consume_par(s, tid, uri, now))
     }
 
     async fn store_auth_code(&self, code: AuthorizationCodeRecord) -> Result<(), KernelError> {
-        self.with_write(|s| {
-            s.auth_codes.insert(code.code_sha256.clone(), (code, false));
-        })
+        self.w(|s| mo::mem_store_auth_code(s, code))
     }
 
     async fn consume_auth_code(
         &self,
-        tenant_id: TenantId,
-        code_sha256: &str,
+        tid: TenantId,
+        sha: &str,
         now: DateTime<Utc>,
     ) -> Result<Option<AuthorizationCodeRecord>, KernelError> {
-        self.with_write(|s| mem_consume_auth_code(s, tenant_id, code_sha256, now))
+        self.w(|s| mo::mem_consume_auth_code(s, tid, sha, now))
     }
 
     async fn store_refresh_token(&self, token: RefreshTokenRecord) -> Result<(), KernelError> {
-        self.with_write(|s| {
-            s.refresh_tokens.insert(
-                token.token_sha256.clone(),
-                StoredRefresh {
-                    record: token,
-                    consumed_at: None,
-                    revoked_at: None,
-                },
-            );
-        })
+        self.w(|s| mo::mem_store_refresh(s, token))
     }
 
     async fn rotate_refresh_token(
         &self,
         input: RotateRefreshInput,
     ) -> Result<RefreshRotationOutcome, KernelError> {
-        self.with_write(|s| mem_rotate_refresh(s, input))?
+        self.w(|s| mo::mem_rotate_refresh(s, input))?
     }
 
     async fn revoke_refresh_token_by_hash(
         &self,
-        tenant_id: TenantId,
-        token_sha256: &str,
+        tid: TenantId,
+        sha: &str,
         now: DateTime<Utc>,
     ) -> Result<bool, KernelError> {
-        self.with_write(|s| mem_revoke_refresh_by_hash(s, tenant_id, token_sha256, now))
+        self.w(|s| mo::mem_revoke_refresh_by_hash(s, tid, sha, now))
     }
 
     async fn revoke_jti(
         &self,
-        tenant_id: TenantId,
+        tid: TenantId,
         jti: Uuid,
-        _principal_id: Option<PrincipalId>,
-        _format: TokenFormat,
+        _pid: Option<PrincipalId>,
+        _fmt: TokenFormat,
         _reason: &str,
-        _expires_at: DateTime<Utc>,
+        _exp: DateTime<Utc>,
     ) -> Result<(), KernelError> {
-        self.with_write(|s| {
-            s.revoked_jtis.insert((tenant_id, jti));
+        self.w(|s| {
+            s.revoked_jtis.insert((tid, jti));
         })
     }
 
-    async fn is_jti_revoked(&self, tenant_id: TenantId, jti: Uuid) -> Result<bool, KernelError> {
-        self.with_read(|s| s.revoked_jtis.contains(&(tenant_id, jti)))
+    async fn is_jti_revoked(&self, tid: TenantId, jti: Uuid) -> Result<bool, KernelError> {
+        self.r(|s| s.revoked_jtis.contains(&(tid, jti)))
     }
 
     async fn revoke_all_for_principal(
         &self,
-        tenant_id: TenantId,
-        principal_id: PrincipalId,
+        tid: TenantId,
+        pid: PrincipalId,
         _reason: &str,
     ) -> Result<u64, KernelError> {
-        self.with_write(|s| mem_revoke_all_principal(s, tenant_id, principal_id, Utc::now()))
+        self.w(|s| mo::mem_revoke_all_principal(s, tid, pid, Utc::now()))
+    }
+
+    async fn get_oidc_consent(
+        &self,
+        tid: TenantId,
+        pid: PrincipalId,
+        cid: &str,
+    ) -> Result<Option<OidcConsentRecord>, KernelError> {
+        self.r(|s| mc::mem_get_oidc_consent(s, tid, pid, cid))
+    }
+
+    async fn upsert_oidc_consent(
+        &self,
+        tid: TenantId,
+        pid: PrincipalId,
+        cid: &str,
+        scopes: &str,
+    ) -> Result<OidcConsentRecord, KernelError> {
+        self.w(|s| mc::mem_upsert_oidc_consent(s, tid, pid, cid, scopes))?
     }
 }

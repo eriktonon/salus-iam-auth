@@ -1,7 +1,7 @@
 use chrono::Duration;
 use kernel_types::KernelError;
 
-use crate::application::hmac_nonce::sha256_hex;
+use crate::application::hmac_nonce::{MAX_STATELESS_NONCE_TTL_SECS, sha256_hex};
 use crate::application::service::BotDefenseService;
 use crate::application::tier1_attestation::{
     compute_composite_key_thumbprint, verify_tier1_device_attestation, verify_tier1_privacy_pass,
@@ -23,15 +23,16 @@ impl BotDefenseService {
             .await?;
         let ip_hash = sha256_hex(&req.client_ip.to_string());
 
-        let (verified_tier, nonce_b64u, nonce_kind) = match &req.proof {
+        let (verified_tier, nonce_b64u, nonce_kind, nonce_exp_dt) = match &req.proof {
             DefenseProof::HmacNonceV1 {
                 nonce_b64u,
                 hmac_tag_b64u,
             } => {
-                self.hmac_auth.verify_stateless_nonce(
+                let exp_dt = self.hmac_auth.verify_stateless_nonce(
                     req.tenant_id,
                     req.challenge_id,
                     req.action,
+                    DefenseTier::Tier0Nonce,
                     nonce_b64u,
                     hmac_tag_b64u,
                     req.now,
@@ -40,6 +41,7 @@ impl BotDefenseService {
                     DefenseTier::Tier0Nonce,
                     nonce_b64u.as_str(),
                     NonceKind::Tier0HmacNonce,
+                    exp_dt,
                 )
             }
             DefenseProof::PqcDeviceAttestV1 {
@@ -51,10 +53,11 @@ impl BotDefenseService {
                 ed25519_sig_b64u,
                 mldsa65_sig_b64u,
             } => {
-                self.hmac_auth.verify_stateless_nonce(
+                let exp_dt = self.hmac_auth.verify_stateless_nonce(
                     req.tenant_id,
                     req.challenge_id,
                     req.action,
+                    DefenseTier::Tier1OfflineAttest,
                     nonce_b64u,
                     hmac_tag_b64u,
                     req.now,
@@ -86,6 +89,7 @@ impl BotDefenseService {
                     DefenseTier::Tier1OfflineAttest,
                     nonce_b64u.as_str(),
                     NonceKind::Tier1PqcDeviceAttest,
+                    exp_dt,
                 )
             }
             DefenseProof::PrivacyPassV1 {
@@ -95,10 +99,11 @@ impl BotDefenseService {
                 token_ed25519_sig_b64u,
                 token_mldsa65_sig_b64u,
             } => {
-                self.hmac_auth.verify_stateless_nonce(
+                let exp_dt = self.hmac_auth.verify_stateless_nonce(
                     req.tenant_id,
                     req.challenge_id,
                     req.action,
+                    DefenseTier::Tier1OfflineAttest,
                     nonce_b64u,
                     hmac_tag_b64u,
                     req.now,
@@ -123,6 +128,7 @@ impl BotDefenseService {
                     DefenseTier::Tier1OfflineAttest,
                     nonce_b64u.as_str(),
                     NonceKind::Tier1PrivacyPass,
+                    exp_dt,
                 )
             }
             DefenseProof::ExternalTier2V1 {
@@ -130,10 +136,11 @@ impl BotDefenseService {
                 hmac_tag_b64u,
                 external_verifier_token,
             } => {
-                self.hmac_auth.verify_stateless_nonce(
+                let exp_dt = self.hmac_auth.verify_stateless_nonce(
                     req.tenant_id,
                     req.challenge_id,
                     req.action,
+                    DefenseTier::Tier2ExternalOpt,
                     nonce_b64u,
                     hmac_tag_b64u,
                     req.now,
@@ -144,12 +151,20 @@ impl BotDefenseService {
                     DefenseTier::Tier2ExternalOpt,
                     nonce_b64u.as_str(),
                     NonceKind::Tier2ExternalTicket,
+                    exp_dt,
                 )
             }
         };
 
+        if nonce_exp_dt > req.now + Duration::seconds(MAX_STATELESS_NONCE_TTL_SECS) {
+            return Err(KernelError::Unauthorized(
+                "challenge nonce expiry exceeds 125s ceiling".to_owned(),
+            ));
+        }
+
         let nonce_hash = sha256_hex(&format!("{}|{}", req.challenge_id, nonce_b64u));
         let ttl_secs = policy.clamped_attestation_ttl_secs();
+        let replay_expires_at = nonce_exp_dt.max(req.now + Duration::seconds(ttl_secs));
         let consumed = self
             .replay_store
             .try_consume_once(ConsumeNonceRecord {
@@ -160,7 +175,7 @@ impl BotDefenseService {
                 client_ip_hash: Some(&ip_hash),
                 tls_pqc_negotiated: req.tls_pqc_negotiated,
                 now: req.now,
-                expires_at: req.now + Duration::seconds(ttl_secs),
+                expires_at: replay_expires_at,
             })
             .await?;
         if !consumed {

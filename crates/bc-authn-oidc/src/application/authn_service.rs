@@ -5,7 +5,7 @@ use kernel_types::{KernelError, PrincipalId, SessionId, TenantId};
 
 use crate::application::argon2_bulkhead::Argon2Bulkhead;
 use crate::application::passkey_crypto::mint_phantom_cookie_session;
-use crate::application::totp::verify_totp_code_6;
+use crate::application::totp::verify_totp_code_6_returning_step;
 use crate::domain::models::{
     AuthenticatedPrincipalView, IssuedPhantomCookie, NewPrincipalInput, PrincipalKind,
     PrincipalRecord, PrincipalStatus, sha256_hex_digest,
@@ -39,7 +39,7 @@ pub struct LoginOutcome {
     pub cookie: IssuedPhantomCookie,
 }
 
-/// Primary IdP password + TOTP + Phantom 256-bit session authentication orchestrator (`AD-03`, `AD-04`).
+/// Primary IdP password + TOTP + Phantom 256-bit session authentication orchestrator (`AD-03`, `AD-04`, `F-15`).
 pub struct AuthnService {
     repo: Arc<dyn AuthnRepository>,
     argon2: Arc<Argon2Bulkhead>,
@@ -79,7 +79,8 @@ impl AuthnService {
             .await
     }
 
-    /// Authenticates via Argon2id bulkhead with constant-time dummy verification on missing email (`AC-2`).
+    /// Authenticates via Argon2id bulkhead with constant-time dummy verification on missing email (`AC-2`)
+    /// and RFC 6238 §5.2 TOTP lockout + single-use 30s step anti-replay (`F-15`).
     pub async fn login_password(&self, input: LoginInput) -> Result<LoginOutcome, KernelError> {
         let email_norm = normalize_email(&input.email)?;
         let found = self
@@ -117,6 +118,9 @@ impl AuthnService {
             ));
         };
 
+        let clamped_attempts = input.lockout_max_attempts.clamp(3, 20);
+        let clamped_window = input.lockout_window_seconds.clamp(60, 86_400);
+
         let valid = self
             .argon2
             .verify_password(&input.password, &phc_hash)
@@ -126,8 +130,8 @@ impl AuthnService {
                 .record_failed_login(
                     input.tenant_id,
                     principal.id,
-                    input.lockout_max_attempts.clamp(3, 20),
-                    input.lockout_window_seconds.clamp(60, 86_400),
+                    clamped_attempts,
+                    clamped_window,
                     input.now,
                 )
                 .await?;
@@ -138,15 +142,54 @@ impl AuthnService {
 
         let mut amr = vec!["pwd".to_owned()];
         if principal.mfa_totp_enabled {
-            let code = input.totp_code.as_deref().ok_or_else(|| {
-                KernelError::Unauthorized("TOTP MFA code required for this principal".to_owned())
-            })?;
+            let Some(code) = input.totp_code.as_deref() else {
+                self.repo
+                    .record_failed_login(
+                        input.tenant_id,
+                        principal.id,
+                        clamped_attempts,
+                        clamped_window,
+                        input.now,
+                    )
+                    .await?;
+                return Err(KernelError::Unauthorized(
+                    "TOTP MFA code required for this principal".to_owned(),
+                ));
+            };
             let seed = principal.totp_encrypted_seed.as_deref().ok_or_else(|| {
                 KernelError::Internal("principal TOTP enabled without seed".to_owned())
             })?;
-            if !verify_totp_code_6(seed, code, input.now)? {
+            let Some(matched_step) = verify_totp_code_6_returning_step(seed, code, input.now)?
+            else {
+                self.repo
+                    .record_failed_login(
+                        input.tenant_id,
+                        principal.id,
+                        clamped_attempts,
+                        clamped_window,
+                        input.now,
+                    )
+                    .await?;
                 return Err(KernelError::Unauthorized(
                     "invalid TOTP MFA code".to_owned(),
+                ));
+            };
+            let fresh_step = self
+                .repo
+                .try_claim_totp_step(input.tenant_id, principal.id, matched_step, input.now)
+                .await?;
+            if !fresh_step {
+                self.repo
+                    .record_failed_login(
+                        input.tenant_id,
+                        principal.id,
+                        clamped_attempts,
+                        clamped_window,
+                        input.now,
+                    )
+                    .await?;
+                return Err(KernelError::Unauthorized(
+                    "TOTP MFA code already used in this 30-second window".to_owned(),
                 ));
             }
             amr.push("otp".to_owned());

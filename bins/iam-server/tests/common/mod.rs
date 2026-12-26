@@ -70,6 +70,67 @@ pub async fn send_json_with_peer(
     (status, hdrs, parsed)
 }
 
+pub async fn send_raw(
+    app: &Router,
+    method: Method,
+    uri: &str,
+    headers: &[(&str, &str)],
+    body: Body,
+) -> (StatusCode, http::HeaderMap, String) {
+    let mut b = Request::builder().method(method).uri(uri);
+    for (k, v) in headers {
+        b = b.header(*k, *v);
+    }
+    let resp = app.clone().oneshot(b.body(body).unwrap()).await.unwrap();
+    let (st, hdrs) = (resp.status(), resp.headers().clone());
+    let raw = resp.into_body().collect().await.unwrap().to_bytes();
+    (st, hdrs, String::from_utf8_lossy(&raw).into_owned())
+}
+
+pub fn extract_hidden_input(html: &str, name: &str) -> String {
+    let marker = format!("name=\"{name}\" value=\"");
+    html.split(&marker)
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap()
+        .to_owned()
+}
+
+pub async fn get_json(
+    app: &Router,
+    uri: &str,
+    hdrs: &[(&str, &str)],
+) -> (StatusCode, http::HeaderMap, Value) {
+    send_json(app, Method::GET, uri, hdrs, None).await
+}
+
+pub async fn post_json(
+    app: &Router,
+    uri: &str,
+    hdrs: &[(&str, &str)],
+    body: Value,
+) -> (StatusCode, http::HeaderMap, Value) {
+    send_json(app, Method::POST, uri, hdrs, Some(body)).await
+}
+
+pub async fn post_form(
+    app: &Router,
+    uri: &str,
+    extra_hdrs: &[(&str, &str)],
+    pairs: &[(&str, &str)],
+) -> (StatusCode, http::HeaderMap, String) {
+    let mut ser = url::form_urlencoded::Serializer::new(String::new());
+    for (k, v) in pairs {
+        ser.append_pair(k, v);
+    }
+    let mut hdrs = Vec::with_capacity(extra_hdrs.len() + 1);
+    hdrs.push(("content-type", "application/x-www-form-urlencoded"));
+    hdrs.extend_from_slice(extra_hdrs);
+    send_raw(app, Method::POST, uri, &hdrs, Body::from(ser.finish())).await
+}
+
 pub async fn bootstrap_and_login(app: &Router, slug: &str, email: &str) -> (String, String) {
     let (st, _, boot) = send_json(
         app,
@@ -107,7 +168,7 @@ pub async fn bootstrap_and_login(app: &Router, slug: &str, email: &str) -> (Stri
         .unwrap()
         .to_owned();
     assert!(set_cookie.len() <= 180);
-    assert!(set_cookie.contains("HttpOnly; Secure; SameSite=Strict"));
+    assert!(set_cookie.contains("HttpOnly; Secure; SameSite=Lax"));
     let cookie_pair = set_cookie.split(';').next().unwrap().to_owned();
     (tenant_id, cookie_pair)
 }

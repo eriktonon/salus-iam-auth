@@ -125,6 +125,9 @@ async fn oauth21_client_app_enforces_pkce_s256_and_blocks_legacy_grants() {
             allowed_grant_types: vec!["authorization_code".to_owned()],
             allowed_scopes: vec!["openid".to_owned()],
             require_pqc_token_exchange: false,
+            require_dpop: false,
+            first_party_skip_consent: true,
+            allow_http_redirect_uris: false,
         })
         .await
         .unwrap_err();
@@ -142,6 +145,9 @@ async fn oauth21_client_app_enforces_pkce_s256_and_blocks_legacy_grants() {
             allowed_grant_types: vec!["password".to_owned()],
             allowed_scopes: vec!["openid".to_owned()],
             require_pqc_token_exchange: false,
+            require_dpop: false,
+            first_party_skip_consent: true,
+            allow_http_redirect_uris: false,
         })
         .await
         .unwrap_err();
@@ -162,10 +168,79 @@ async fn oauth21_client_app_enforces_pkce_s256_and_blocks_legacy_grants() {
             ],
             allowed_scopes: vec!["orders:read".to_owned()],
             require_pqc_token_exchange: true,
+            require_dpop: true,
+            first_party_skip_consent: false,
+            allow_http_redirect_uris: false,
         })
         .await
         .unwrap();
+    assert!(ok_app.app.require_dpop);
+    assert!(!ok_app.app.first_party_skip_consent);
     let secret = ok_app.client_secret_once.unwrap();
     let hash = ok_app.app.client_secret_hash.unwrap();
     assert!(verify_client_secret_argon2id(&secret, &hash));
+
+    // Strict mode blocks non-loopback http:// redirect URIs, while explicit dev mode allows RFC 1918 / Docker / .internal
+    let strict_http_err = svc
+        .register_client_app(RegisterClientAppRequest {
+            tenant_id: tenant.id,
+            name: "Strict Dev App".to_owned(),
+            app_kind: AppKind::PublicSpaMobile,
+            pkce_required: true,
+            pkce_challenge_method: "S256".to_owned(),
+            redirect_uris: vec!["http://demo-rp:3000/callback".to_owned()],
+            allowed_grant_types: vec!["authorization_code".to_owned()],
+            allowed_scopes: vec!["openid".to_owned()],
+            require_pqc_token_exchange: false,
+            require_dpop: false,
+            first_party_skip_consent: false,
+            allow_http_redirect_uris: false,
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(strict_http_err.status_code(), 400);
+
+    let dev_app = svc
+        .register_client_app(RegisterClientAppRequest {
+            tenant_id: tenant.id,
+            name: "Quickstart Dev App".to_owned(),
+            app_kind: AppKind::PublicSpaMobile,
+            pkce_required: true,
+            pkce_challenge_method: "S256".to_owned(),
+            redirect_uris: vec![
+                "http://demo-rp:3000/callback".to_owned(),
+                "http://10.20.30.40:8080/cb".to_owned(),
+                "http://portal.salus.internal:5173/auth/cb".to_owned(),
+            ],
+            allowed_grant_types: vec!["authorization_code".to_owned()],
+            allowed_scopes: vec!["openid".to_owned(), "profile".to_owned()],
+            require_pqc_token_exchange: false,
+            require_dpop: true,
+            first_party_skip_consent: false,
+            allow_http_redirect_uris: true,
+        })
+        .await
+        .unwrap();
+    assert!(dev_app.app.require_dpop);
+    assert!(!dev_app.app.first_party_skip_consent);
+
+    // Even in dev mode, public WAN http:// MUST still be blocked
+    let wan_http_err = svc
+        .register_client_app(RegisterClientAppRequest {
+            tenant_id: tenant.id,
+            name: "Evil WAN HTTP App".to_owned(),
+            app_kind: AppKind::PublicSpaMobile,
+            pkce_required: true,
+            pkce_challenge_method: "S256".to_owned(),
+            redirect_uris: vec!["http://evil.attacker.example.com/cb".to_owned()],
+            allowed_grant_types: vec!["authorization_code".to_owned()],
+            allowed_scopes: vec!["openid".to_owned()],
+            require_pqc_token_exchange: false,
+            require_dpop: false,
+            first_party_skip_consent: true,
+            allow_http_redirect_uris: true,
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(wan_http_err.status_code(), 400);
 }

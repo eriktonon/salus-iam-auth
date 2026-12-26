@@ -86,6 +86,7 @@ pub fn seal_tenant_worm_anchor_batch(
         ed25519_sig: hybrid_sig.classical_ed25519.to_vec(),
         mldsa65_sig: hybrid_sig.pqc_mldsa65,
         slh_dsa_key_id: slh_dsa_signer.key_id().to_owned(),
+        slh_dsa_pub_b64u: slh_dsa_signer.public_key_b64u(),
         slh_dsa_suite: SUITE_ANCHOR_SLH.to_owned(),
         slh_dsa_shake_128f_sig: slh_dsa_sig,
         external_worm_object_uri: None,

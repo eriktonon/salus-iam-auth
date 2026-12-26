@@ -91,10 +91,10 @@ fn verify_bootstrap_token(
 ) -> Result<(), HttpApiError> {
     let expected = match state.config.bootstrap_setup_token.as_deref() {
         Some(tok) => tok,
-        None if state.config.is_production() => {
+        None if !state.config.is_test() => {
             return Err(HttpApiError::new(
                 KernelError::ServiceUnavailable(
-                    "IAM_BOOTSTRAP_SETUP_TOKEN must be configured in production".to_owned(),
+                    "IAM_BOOTSTRAP_SETUP_TOKEN must be configured outside IAM_ENV=test".to_owned(),
                 ),
                 cid,
             ));
@@ -145,7 +145,7 @@ pub async fn bootstrap_root_tenant(
             org_name: req.org_name,
             display_name: "Root Master Tenant".to_owned(),
             is_root_tenant: true,
-            allow_self_registration: true,
+            allow_self_registration: false,
             session_ttl_seconds: 28_800,
             bot_defense_mode: TenantBotDefenseMode::SovereignLanOffline,
         })

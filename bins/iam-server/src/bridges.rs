@@ -3,24 +3,28 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use bc_audit_worm::{AuditEventCategory, AuditLedgerRepository, AuditOutcome, NewAuditEvent};
 use bc_authn_oidc::{
-    AuthnRepository, NewPrincipalInput, OAuthClientContext, PrincipalKind, PrincipalStatus,
-    TenantOAuthContextPort,
+    Argon2Bulkhead, AuthnRepository, NewPrincipalInput, OAuthClientContext, OidcPrincipalClaims,
+    PrincipalKind, PrincipalStatus, TenantOAuthContextPort,
 };
 use bc_authz_zanzibar::AuthzEngine;
 use bc_federation_scim::{OffboardBridgeSummary, PrincipalDirectoryBridgePort};
 use bc_tenants::{
     AppKind, TenantRepository, build_pqc_jwks, build_standard_jwks, unseal_tenant_hybrid_signer,
-    verify_client_secret_argon2id,
 };
 use chrono::Utc;
 use kernel_pqc::{HybridSigner, PqcJwksDocument, StandardJwksDocument};
 use kernel_types::{CorrelationId, KernelError, PrincipalId, TenantId};
 use kernel_vault::PqcEnvelopeVault;
 
+use crate::bridges_oidc_claims::{build_oauth_client_context, resolve_oidc_claims_for_principal};
+
 /// Composition Root bridge implementing `TenantOAuthContextPort` for `bc-authn-oidc`
-/// without creating a `bc-authn-oidc -> bc-tenants` crate edge (`AD-01`).
+/// without creating a `bc-authn-oidc -> bc-tenants` crate edge (`AD-01`, `F-11`, `F-14`).
 pub struct ServerTenantOAuthBridge {
     pub tenant_repo: Arc<dyn TenantRepository>,
+    pub authn_repo: Arc<dyn AuthnRepository>,
+    pub authz_engine: Arc<AuthzEngine>,
+    pub argon2: Arc<Argon2Bulkhead>,
     pub envelope_vault: Arc<PqcEnvelopeVault>,
     pub issuer_base_url: String,
 }
@@ -59,29 +63,18 @@ impl TenantOAuthContextPort for ServerTenantOAuthBridge {
             let hash = app.client_secret_hash.as_deref().ok_or_else(|| {
                 KernelError::Internal("confidential client missing secret hash".to_owned())
             })?;
-            if !verify_client_secret_argon2id(provided, hash) {
+            if !self.argon2.verify_password(provided, hash).await? {
                 return Err(KernelError::Unauthorized(
                     "invalid client_secret".to_owned(),
                 ));
             }
         }
-        Ok(OAuthClientContext {
-            tenant_id: tenant.id,
-            tenant_slug: tenant.slug.clone(),
-            issuer_url: format!(
-                "{}/t/{}",
-                self.issuer_base_url.trim_end_matches('/'),
-                tenant.slug
-            ),
-            client_id: app.client_id,
+        Ok(build_oauth_client_context(
+            &self.issuer_base_url,
+            &tenant,
+            app,
             is_confidential,
-            redirect_uris: app.redirect_uris,
-            allowed_grant_types: app.allowed_grant_types,
-            allowed_scopes: app.allowed_scopes,
-            access_token_ttl_seconds: i64::from(app.access_token_ttl_seconds),
-            refresh_token_ttl_seconds: i64::from(tenant.refresh_token_ttl_seconds),
-            require_pqc_token_exchange: app.require_pqc_token_exchange,
-        })
+        ))
     }
 
     async fn resolve_client_metadata(
@@ -104,26 +97,16 @@ impl TenantOAuthContextPort for ServerTenantOAuthBridge {
                 "OAuth client app is disabled".to_owned(),
             ));
         }
-        Ok(OAuthClientContext {
-            tenant_id: tenant.id,
-            tenant_slug: tenant.slug.clone(),
-            issuer_url: format!(
-                "{}/t/{}",
-                self.issuer_base_url.trim_end_matches('/'),
-                tenant.slug
-            ),
-            client_id: app.client_id,
-            is_confidential: matches!(
-                app.app_kind,
-                AppKind::ConfidentialWeb | AppKind::S2sPqcService
-            ),
-            redirect_uris: app.redirect_uris,
-            allowed_grant_types: app.allowed_grant_types,
-            allowed_scopes: app.allowed_scopes,
-            access_token_ttl_seconds: i64::from(app.access_token_ttl_seconds),
-            refresh_token_ttl_seconds: i64::from(tenant.refresh_token_ttl_seconds),
-            require_pqc_token_exchange: app.require_pqc_token_exchange,
-        })
+        let is_confidential = matches!(
+            app.app_kind,
+            AppKind::ConfidentialWeb | AppKind::S2sPqcService
+        );
+        Ok(build_oauth_client_context(
+            &self.issuer_base_url,
+            &tenant,
+            app,
+            is_confidential,
+        ))
     }
 
     async fn resolve_tenant_issuer_and_id(
@@ -168,6 +151,23 @@ impl TenantOAuthContextPort for ServerTenantOAuthBridge {
     ) -> Result<(StandardJwksDocument, PqcJwksDocument), KernelError> {
         let keys = self.tenant_repo.list_verifying_keys(tenant_id).await?;
         Ok((build_standard_jwks(&keys), build_pqc_jwks(&keys)))
+    }
+
+    async fn resolve_principal_oidc_claims(
+        &self,
+        tenant_id: TenantId,
+        principal_id: PrincipalId,
+        scope: &str,
+    ) -> Result<OidcPrincipalClaims, KernelError> {
+        resolve_oidc_claims_for_principal(
+            self.tenant_repo.as_ref(),
+            self.authn_repo.as_ref(),
+            &self.authz_engine,
+            tenant_id,
+            principal_id,
+            scope,
+        )
+        .await
     }
 }
 

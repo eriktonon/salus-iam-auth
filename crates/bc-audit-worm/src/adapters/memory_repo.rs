@@ -112,6 +112,7 @@ impl AuditLedgerRepository for InMemoryAuditLedgerRepository {
             ed25519_sig: anchor.ed25519_sig,
             mldsa65_sig: anchor.mldsa65_sig,
             slh_dsa_key_id: anchor.slh_dsa_key_id,
+            slh_dsa_pub_b64u: anchor.slh_dsa_pub_b64u,
             slh_dsa_suite: anchor.slh_dsa_suite,
             slh_dsa_shake_128f_sig: anchor.slh_dsa_shake_128f_sig,
             external_worm_object_uri: anchor.external_worm_object_uri,

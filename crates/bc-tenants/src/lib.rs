@@ -16,8 +16,9 @@ pub use application::service::{
     TenantLifecycleService,
 };
 pub use domain::models::{
-    ALLOWED_OAUTH21_GRANTS, AppKind, ClientAppRecord, NewClientApp, NewTenantWithKeys,
-    RotateTenantKeysInput, SealedSigningKeyRecord, SigningKeyMeta, TenantBotDefenseMode,
-    TenantRecord, validate_new_client_app,
+    ALLOWED_OAUTH21_GRANTS, AppKind, ClientApp, ClientAppRecord, NewClientApp, NewClientAppInput,
+    NewTenantWithKeys, RotateTenantKeysInput, SealedSigningKeyRecord, SigningKeyMeta,
+    TenantBotDefenseMode, TenantRecord, validate_new_client_app, validate_new_client_app_with_mode,
+    validate_redirect_uri,
 };
 pub use domain::ports::TenantRepository;

@@ -21,7 +21,7 @@ pub struct RateEvaluation {
     pub computed_risk_score: u8,
 }
 
-/// Tier 0 sliding-window token-bucket rate limiter & risk scorer (`AD-05`, `< 0.1 ms` in-memory).
+/// Tier 0 sliding-window token-bucket rate limiter & risk scorer (`AD-05`, `F-17` bounded RAM `< 0.1 ms`).
 pub struct SlidingWindowRateLimiter {
     buckets: Mutex<HashMap<String, BucketEntry>>,
     max_tracked_keys: usize,
@@ -38,7 +38,7 @@ impl SlidingWindowRateLimiter {
     pub fn new(max_tracked_keys: usize) -> Self {
         Self {
             buckets: Mutex::new(HashMap::new()),
-            max_tracked_keys: max_tracked_keys.max(1024),
+            max_tracked_keys: max_tracked_keys.max(1),
         }
     }
 
@@ -60,10 +60,13 @@ impl SlidingWindowRateLimiter {
             .lock()
             .map_err(|_| KernelError::Internal("rate limiter mutex poisoned".to_owned()))?;
 
-        if guard.len() >= self.max_tracked_keys {
-            guard.retain(|_, b| now_ms.saturating_sub(b.window_started_ms) < window_ms);
-        }
-
+        ensure_capacity_for_key(
+            &mut guard,
+            &ip_key,
+            self.max_tracked_keys,
+            window_ms,
+            now_ms,
+        )?;
         let ip_cap = f64::from(policy.tier0_ip_rps_limit.max(1));
         let (ip_ok, ip_utilization) =
             consume_bucket(&mut guard, ip_key, ip_cap, ip_cap, window_ms, now_ms);
@@ -77,6 +80,13 @@ impl SlidingWindowRateLimiter {
         let mut id_utilization = 0.0_f64;
         if let Some(id_hash) = identifier_sha256 {
             let id_key = format!("id:{tenant_id}:{id_hash}");
+            ensure_capacity_for_key(
+                &mut guard,
+                &id_key,
+                self.max_tracked_keys,
+                window_ms,
+                now_ms,
+            )?;
             let burst_cap = f64::from(policy.tier0_identifier_burst_limit.max(1));
             let refill_per_sec =
                 (burst_cap / (policy.tier0_window_seconds.max(5) as f64)).max(0.05);
@@ -116,6 +126,27 @@ impl SlidingWindowRateLimiter {
             computed_risk_score: u8::try_from(score.min(100)).unwrap_or(100),
         })
     }
+}
+
+fn ensure_capacity_for_key(
+    map: &mut HashMap<String, BucketEntry>,
+    key: &str,
+    max_tracked_keys: usize,
+    window_ms: i64,
+    now_ms: i64,
+) -> Result<(), KernelError> {
+    if map.contains_key(key) {
+        return Ok(());
+    }
+    if map.len() >= max_tracked_keys {
+        map.retain(|_, b| now_ms.saturating_sub(b.window_started_ms) < window_ms);
+    }
+    if map.len() >= max_tracked_keys {
+        return Err(KernelError::RateLimited(
+            "BotDefensePort Tier 0 rate limiter tracking capacity exhausted".to_owned(),
+        ));
+    }
+    Ok(())
 }
 
 fn normalize_ip_or_v6_subnet(ip: IpAddr) -> String {

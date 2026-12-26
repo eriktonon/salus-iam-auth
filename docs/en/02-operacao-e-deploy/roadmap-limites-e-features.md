@@ -4,60 +4,40 @@ slug: "roadmap-limites-e-features"
 sidebar_position: 7
 category: "operacao-e-deploy"
 order: 7
-version: "1.0.0"
+version: "1.1.0"
 ---
 
 # Roadmap, limits and unsupported features
 
-`v1.0.0` ships the headless control plane, Compose, KATs, Split-Token, BotDefense, SCIM, Zanzibar, verified backup and the `docs/` + `docs/en/` tree. This page is the only inventory of what is still unsupported, what the template does not turn on by default, and what has not been rehearsed end to end.
+`v1.1.0` delivers the **Auth 2027** post-quantum reference profile on top of the `v1.0.0` control plane: X-Wing + `MAL-BIND` Envelope v2, RFC 10073 non-separable composite signatures (`MLDSA65-Ed25519-SHA512`), RFC 9964 `AKP` and RFC 9864 `Ed25519` keys, RFC 9449 DPoP sender-constrained OAuth 2.1 (`< 8,192 B`), Zero-CDN WCAG 2.1 AA Hosted Login and Consent UI, `LocalSealedVaultAdapter`, the `salus` CLI (`< 60 s`), verified disaster recovery (`scripts/db-restore.sh`), pinned `SHA3-256` deterministic KATs, `fips204 0.5.2` (`RUSTSEC-2026-0707`), `required_tier` binding in BotDefense, and complete Prometheus alert series on `:8462/metrics`.
 
-Do not treat an item on this list as a production procedure.
+This page remains the single inventory of unsupported items, defaults left off in local templates, and open roadmap work. Do not treat an entry in the limits table below as a production-ready procedure.
 
-Other guides describe current behavior and link here. Long contracts, the ER model, the SDK guide, the SRE runbook, the audit report, the ADR and the plans stay in the canonical files. This page does not duplicate OpenAPI.
-
-## Features and roadmap
+## Open limits and roadmap in `v1.1.0`
 
 | Item | State | Reason |
 | :--- | :--- | :--- |
-| TLS on by default in the template | Limit | `.env.example` has `IAM_TLS_ENABLED=false`. TLS 1.3 `X25519MLKEM768` exists in code. An HTTP instance does not negotiate TLS. |
-| Certificate volume in Compose | Gap | `docker-compose.yml` does not mount `./certs` or another bind at `/etc/sovereign-iam/certs`. TLS in the container needs an explicit mount. |
-| Restore script and end-to-end rehearsal | Gap | Backup: `scripts/db-backup.sh`. Restore: manual `pg_restore` in the runbook. No `db-restore.sh` and no restore test. |
-| Rotation and reencrypt of `IAM_PQC_MASTER_SEED_HEX` | Feature | The code reads the seed. There is no rotation API or script. |
-| S3 Object Lock export (`IAM_WORM_S3_ENDPOINT`, `IAM_WORM_BUCKET`) | Feature | Variables exist in the template and Compose. No `.rs` file reads them. SLH-DSA anchors persist in `audit.worm_anchors`. |
-| Browser-redirect federated login | Roadmap | Plan in [docs/plans/2026-12-20-federated-login-oidc-and-http3.md](../plans/2026-12-20-federated-login-oidc-and-http3.md). `POST .../federation/{idp_id}/exchange` accepts JSON. There is no `idp_hint` + callback flow. |
-| Live HTTP/LDAPS upstream verifier in the composition root | Gap | `iam-server` mounts `DeterministicUpstreamVerifier`. Assertions must be pre-registered on that adapter. A production network connector is not in the default process. |
-| HTTP/3 | Roadmap | The plan records the decision not to adopt it now. Current transport is HTTP/1.1, or TLS 1.3 when the flag is on. |
-| PKCS#11 HSM | Roadmap | `ARCHITECTURE-SPINE.md` defers the adapter. `SecretStorePort` isolates the vault. |
-| Hosted Login UI and multi-tenant web console | Roadmap | `GET /oauth2/authorize` requires a Phantom session and returns JSON `401` without it. |
-| `#/docs` portal | Limit | Salus is headless. Public documentation lives in `docs/` and `docs/en/`, indexed by the manifests. There is no web portal. |
-| Published ACVP/NIST test vectors | Gap | `verify_nist_kats()` runs an internal roundtrip with fixed seeds and fault injection. It does not consume ACVP vectors. |
-| Runtime reads `IAM_PQC_STRICT_KAT` and `IAM_TLS_HYBRID_GROUP` | Gap | Both variables are in the template. No `.rs` file reads them. Boot always runs the KAT. TLS uses `IAM_TLS_ENABLED` and the certificate paths. |
-| Other template variables with no Rust reader | Gap | No `.rs` reader: `IAM_TLS_MIN_VERSION`, `IAM_WORM_ANCHOR_INTERVAL_SECS`, `IAM_WORM_ANCHOR_BATCH_EVENTS`, `IAM_WAZUH_SYSLOG_ENDPOINT`, `IAM_ARGON2_*`, `IAM_SERVER_DB_MAX_CONNS`, `IAM_WORKER_DB_MAX_CONNS`, `IAM_LAN_ALLOWLIST_CIDR`, `IAM_BOT_TIER0_RPS_LIMIT`, `IAM_BOT_TIER2_TIMEOUT_MS`. Pools stay fixed at 20 and 8. Argon2id uses `production_default()`. The worker anchors on every outbox tick with internal batch 256. |
-| `/health` omit `X25519MLKEM768` when TLS is off | Gap | Health announces the compiled TLS suite even on HTTP. |
-| BotDefense bind `required_tier` on verify | Gap | Challenge returns `required_tier`. Verify accepts a Tier 0 HMAC proof even when the challenge asked for Tier 1. |
-| Prometheus series required by alerts and missing from `/metrics` | Gap | `deploy/prometheus-alerts.yml` references refresh reuse, TLS `not_after`, pool wait and Check histogram. The current renderer does not export those series. |
-| `fips204` on the RustSec patch | Dependency | `Cargo.lock` resolves `fips204 0.5.1`. Advisory RUSTSEC-2026-0707 asks for `>= 0.5.2`. |
-| `CHANGELOG.md` and `CONTRIBUTING.md` in the same language | Documentation | This release changelog is in Portuguese. `CONTRIBUTING.md` remains in English. |
-| Kubernetes manifests | Gap | There is no Deployment/Service/Ingress YAML in this repository. |
-| systemd unit | Gap | There is no unit file. The documented runtime is Docker Compose. |
-| Multi-server HA | Gap | There is no replica recipe, Phantom sticky session, or worker failover. One `iam-server` and one `iam-worker` per Compose stack. |
-| `cargo audit` in CI | Gap | `.github/workflows/ci.yml` and `.gitlab-ci.yml` do not run `cargo audit` in this tree. |
+| TLS enabled by default in local templates | Limit | `.env.example` and `docker-compose.quickstart.yml` ship with `IAM_TLS_ENABLED=false` for immediate local evaluation. Native TLS 1.3 `X25519MLKEM768` activates when `IAM_TLS_ENABLED=true` and valid certificates are mounted. |
+| Default certificate volume in `docker-compose.yml` | Gap | `docker-compose.yml` does not bind-mount `./certs` into `/etc/sovereign-iam/certs` by default. Container TLS requires an explicit volume mount. |
+| Online rotation and re-encryption of `IAM_PQC_MASTER_SEED_HEX` | Roadmap | Per-tenant signing keys rotate with zero downtime via `POST /api/v1/tenants/{id}/keys:rotate`. Online master-seed rotation and KEK re-wrapping have no API or CLI command yet. |
+| External S3 Object Lock and Syslog export (`IAM_WORM_S3_ENDPOINT`, `IAM_WORM_BUCKET`, `IAM_WAZUH_SYSLOG_ENDPOINT`) | Roadmap | Variables appear in `.env.example`. `SLH-DSA-SHAKE-128f` batch anchors are sealed and persisted in PostgreSQL `audit.worm_anchors` (guarded by 4 WORM triggers), without a live S3/Syslog exporter in `iam-worker`. |
+| Browser-redirect upstream federated login (`idp_hint` + OAuth callback) | Roadmap | Plan in [docs/plans/2026-12-20-federated-login-oidc-and-http3.md](../../plans/2026-12-20-federated-login-oidc-and-http3.md). Hosted Login UI covers local Argon2id, FIDO2 Passkeys, TOTP, and OIDC consent; upstream federation runs via `POST /t/{slug}/federation/{idp_id}/exchange`. |
+| Live network HTTP/LDAPS upstream verifier in default composition root | Gap | `iam-server` wires `DeterministicUpstreamVerifier` by default; live outbound Entra ID / AD LDAPS `:636` network adapters are not enabled in the default binary without custom wiring. |
+| Multi-Tenant Admin Web Console (SPA) | Roadmap | `v1.1.0` ships server-rendered Hosted Login & Consent UI (`/t/{slug}/login` and `/t/{slug}/oauth2/authorize`), while tenant, app, user, SCIM, and Zanzibar schema administration stays headless via REST/gRPC and `salus-cli`. |
+| Embedded `#/docs` web portal on `iam-server` | Limit | Public documentation stays static and bilingual under `docs/` and `docs/en/`, validated in CI via `manifest.json` (`30` guides per language). |
+| External NIST ACVP JSON vector file ingestion | Limit | `verify_nist_kats()` asserts pinned deterministic `SHA3-256` Known-Answer Digests (`kat_vectors.rs`, zero `OsRng` calls) at startup, rather than parsing external NIST ACVP JSON files. |
+| Declarative `.env.example` variables not read directly in `.rs` | Gap | `IAM_PQC_STRICT_KAT` (KATs always execute fail-closed), `IAM_TLS_HYBRID_GROUP` (`X25519MLKEM768` is hardcoded primary in the `rustls` provider), and `IAM_TLS_MIN_VERSION` (TLS 1.3 enforced) remain declarative documentation variables. |
+| HTTP/3 (QUIC) and PKCS#11 HSM adapter | Roadmap | Transport runs HTTP/1.1 and HTTP/2 gRPC over TLS 1.3 `X25519MLKEM768`; `SecretStorePort` provides `HttpKvVaultAdapter` and `LocalSealedVaultAdapter`, without a PKCS#11 driver. |
+| Kubernetes manifests, `systemd` units, multi-replica HA recipe, and CI `cargo audit` | Gap | Repository deployment artifacts target Docker Compose (`docker-compose.yml` and `docker-compose.quickstart.yml`). CI enforces crate boundaries, `dalek 3.x`, and `DOCS_INTEGRITY_OK`, without a `cargo audit` job. |
 
-## What is already supported
+## `v1.0.0` gaps closed in `v1.1.0`
 
-These paths have code and, where noted, tests:
-
-- Compose bring-up, preflight and bootstrap with an operator-chosen slug
-- `/health` with `pqc_kat_verified`, JWKS `EdDSA`/`OKP`/`Ed25519`, JWKS `PQC-COMPOSITE`
-- BotDefense challenge/verify with HMAC nonce; Privacy Pass and Passkeys with tests in `bc-bot-defense` and `bc-authn-oidc`
-- Split-Token, RFC 8693, `iam-pqc-sdk`, Zanzibar and Zookie
-- `POST /api/v1/tenants/{id}/keys:rotate` with an e2e test
-- Backup `db-backup.sh` with SHA-256 verification and `pg_restore --list`
-- SLH-DSA WORM anchors in `iam-worker`, read via `GET /api/v1/tenants/{id}/audit/anchors`
-- Offline anchor verification with `verify_worm_batch_anchor_proof` in `iam-pqc-sdk`
-- PQC TLS when `IAM_TLS_ENABLED=true` and certificates are readable in the process
-- Admin directory `/api/v1/tenants/{id}/users`, SCIM 2.0 and IdP registration with anti-auto-merge
+- ✅ **Zero-CDN WCAG 2.1 AA Hosted Login & OIDC Consent UI:** Server-rendered flows at `/t/{slug}/login` and `/t/{slug}/oauth2/authorize` with Passkeys, atomic TOTP anti-replay (`totp_last_used_step`), `authn.oidc_consents`, and `first_party_skip_consent` (`Migration V9`, `27` tables).
+- ✅ **`< 60 s` Quickstart without external Vault:** `LocalSealedVaultAdapter` (`IAM_VAULT_MODE=local_sealed_file`), `docker-compose.quickstart.yml`, and `bins/salus-cli` (`salus quickstart init`, `bootstrap apply`, `token exchange --dpop`, `dpop proof`, `verify`, `kat-bench`).
+- ✅ **Fail-closed restore verifier (`scripts/db-restore.sh`):** Pre-restore `SHA-256` manifest and TOC verification, automatic pre-restore safety snapshot, `pg_restore --single-transaction`, V8 least-privilege role re-application, and post-restore assertion of all `7` schemas and `4` active WORM triggers.
+- ✅ **Auth 2027 PQC Suites & `< 8 KB` DPoP:** CFRG X-Wing + NIST SP 800-227 `MAL-BIND` (`ENVELOPE_VERSION_V2`), RFC 10073 `id-MLDSA65-Ed25519-SHA512` (with isolated `Ed25519` subkey), RFC 9964 `AKP` (`akp_keys`), RFC 9864 `Ed25519`, COSE `-49` Passkeys, `/oauth2/userinfo`, and RFC 9449 DPoP.
+- ✅ **Deterministic KATs, `fips204 0.5.2`, BotDefense `required_tier`, and Prometheus metrics:** Pinned `SHA3-256` digests in `kat_vectors.rs`, `fips204 = 0.5.2` (`RUSTSEC-2026-0707`), cryptographic tier binding in `bc-bot-defense`, and Prometheus export of refresh reuse, TLS `not_after`, pool wait, and `iam_authz_check_duration_seconds` histograms on `:8462/metrics`.
 
 ## How to read the rest of the documentation
 
-Guides in this tree describe current behavior. When an older text presents S3 WORM, automated restore, Hosted Login UI, a live LDAPS connector or master seed rotation as a ready path, this page wins.
+The `30` guides in this tree document procedures backed by `v1.1.0` code and scripts. Whenever an external note suggests automated S3 WORM replication, browser-redirect upstream federation, an admin SPA console, or online master-seed rotation as already implemented, this page takes precedence.
