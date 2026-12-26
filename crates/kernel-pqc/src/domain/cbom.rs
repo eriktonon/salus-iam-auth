@@ -3,8 +3,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::application::kat::KatReport;
 use crate::domain::suites::{
-    CryptoSuiteRegistry, DALEK_VERSION, SUITE_ANCHOR_SLH, SUITE_KEM_768, SUITE_KEM_1024,
-    SUITE_SIG_HYBRID, SUITE_TLS_HYBRID, SuiteStatus,
+    CryptoSuiteRegistry, DALEK_VERSION, OID_MLDSA65_ED25519_SHA512, SUITE_ANCHOR_SLH,
+    SUITE_KEM_768, SUITE_KEM_1024, SUITE_KEM_XWING, SUITE_SIG_HYBRID, SUITE_SIG_RFC10073,
+    SUITE_TLS_HYBRID, SuiteStatus,
 };
 
 /// Dynamic per-tenant key asset registered into the CycloneDX 1.6 CBOM for proactive expiry visibility.
@@ -94,8 +95,20 @@ pub fn generate_cyclonedx_cbom(
     kat_report: &KatReport,
     key_assets: &[CbomKeyAsset],
 ) -> CbomDocument {
-    let mut components = vec![
-        algo_component(
+    generate_cyclonedx_cbom_with_tls(registry, kat_report, key_assets, true)
+}
+
+/// Generates a CycloneDX 1.6 CBOM, omitting `SUITE_TLS_HYBRID` when `tls_enabled == false`.
+#[must_use]
+pub fn generate_cyclonedx_cbom_with_tls(
+    registry: &CryptoSuiteRegistry,
+    kat_report: &KatReport,
+    key_assets: &[CbomKeyAsset],
+    tls_enabled: bool,
+) -> CbomDocument {
+    let mut components = Vec::with_capacity(8 + key_assets.len());
+    if tls_enabled {
+        components.push(algo_component(
             "crypto-tls-x25519mlkem768",
             SUITE_TLS_HYBRID,
             Some("rustls-0.23.46-aws-lc-rs"),
@@ -103,7 +116,9 @@ pub fn generate_cyclonedx_cbom(
             "X25519MLKEM768",
             3,
             None,
-        ),
+        ));
+    }
+    components.extend([
         algo_component(
             "crypto-kem-mlkem768",
             SUITE_KEM_768,
@@ -123,13 +138,31 @@ pub fn generate_cyclonedx_cbom(
             Some("2.16.840.1.101.3.4.4.3"),
         ),
         algo_component(
+            "crypto-kem-xwing",
+            SUITE_KEM_XWING,
+            Some("fips203-0.5.0+x25519-dalek-3.0.0"),
+            "kem",
+            "X-Wing-ML-KEM-768-X25519",
+            3,
+            None,
+        ),
+        algo_component(
             "crypto-sig-ed25519-mldsa65",
             SUITE_SIG_HYBRID,
-            Some("fips204-0.5.0+ed25519-dalek-3.0.0"),
+            Some("fips204-0.5.2+ed25519-dalek-3.0.0"),
             "signature",
             "ML-DSA-65",
             3,
             Some("2.16.840.1.101.3.4.3.18"),
+        ),
+        algo_component(
+            "crypto-sig-rfc10073-mldsa65-ed25519-sha512",
+            SUITE_SIG_RFC10073,
+            Some("fips204-0.5.2+ed25519-dalek-3.0.0"),
+            "signature",
+            "id-MLDSA65-Ed25519-SHA512",
+            3,
+            Some(OID_MLDSA65_ED25519_SHA512),
         ),
         algo_component(
             "crypto-worm-slh-dsa-shake-128f",
@@ -149,7 +182,7 @@ pub fn generate_cyclonedx_cbom(
             0,
             None,
         ),
-    ];
+    ]);
 
     for key in key_assets {
         components.push(CbomComponent {

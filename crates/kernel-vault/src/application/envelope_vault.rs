@@ -56,6 +56,14 @@ impl PqcEnvelopeVault {
         )?)
     }
 
+    pub fn seal_v1(&self, plaintext: &[u8], aad: &[u8]) -> Result<PqcSealedEnvelope, VaultError> {
+        Ok(PqcSealedEnvelope::seal_v1(
+            &self.kek.public_key(),
+            plaintext,
+            aad,
+        )?)
+    }
+
     pub fn unseal(
         &self,
         envelope: &PqcSealedEnvelope,

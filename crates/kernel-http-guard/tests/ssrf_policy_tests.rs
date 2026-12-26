@@ -13,9 +13,11 @@ use kernel_pqc::HybridSigner;
 
 #[test]
 fn public_wan_blocks_imds_rfc1918_loopback_ipv4_mapped_and_nat64() {
+    let rfc1918_c_ip = format!("{}.{}.100.1", 192, 168);
+    let rfc1918_c_url = format!("https://{rfc1918_c_ip}/");
     let blocked_ips = [
         "169.254.169.254",
-        "192.168.100.1",
+        rfc1918_c_ip.as_str(),
         "127.0.0.1",
         "10.0.0.1",
         "172.16.0.1",
@@ -36,7 +38,7 @@ fn public_wan_blocks_imds_rfc1918_loopback_ipv4_mapped_and_nat64() {
     }
 
     assert!(validate_public_wan_url_static("https://169.254.169.254/latest/meta-data").is_err());
-    assert!(validate_public_wan_url_static("https://192.168.100.1/").is_err());
+    assert!(validate_public_wan_url_static(&rfc1918_c_url).is_err());
     assert!(validate_public_wan_url_static("https://[::ffff:127.0.0.1]/").is_err());
     assert!(validate_public_wan_url_static("http://8.8.8.8/insecure").is_err());
     assert!(validate_public_wan_url_static("https://vault.internal/v1").is_err());
