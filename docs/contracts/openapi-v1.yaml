@@ -1,19 +1,20 @@
 openapi: 3.1.0
 info:
   title: Salus IAM Auth — Multi-Tenant PQC Identity, IdP Federation & Zanzibar AuthZ API
-  version: 1.0.0
+  version: 1.1.0
   summary: >-
-    OpenAPI 3.1 contract for Salus IAM Auth (runtime sovereign-iam) covering Build-to-Manage health probes,
-    NIST FIPS 203/204/205 Post-Quantum Cryptography posture & CycloneDX 1.6 CBOM, 3-Tier server-side
-    BotDefensePort (zero visual CAPTCHA, zero PoW brute-force, zero WAN SPOF), Primary IdP (Argon2id,
-    WebAuthn Passkeys, OAuth 2.1 PAR + PKCE S256, Tri-Modal Split-Token & RFC 8693 Hybrid PQC Token Exchange),
-    Upstream Federation Broker & SCIM 2.0 Atomic Offboarding, Hybrid RBAC + Zanzibar ReBAC + ABAC AuthZ Engine,
-    and SLH-DSA WORM Audit Anchors.
+    OpenAPI 3.1 contract for Salus IAM Auth v1.1.0 (Auth 2027 Post-Quantum Reference, runtime sovereign-iam)
+    covering Build-to-Manage health probes, NIST FIPS 203/204/205 + CFRG X-Wing + NIST SP 800-227 MAL-BIND
+    posture & CycloneDX 1.6 CBOM, RFC 10073 non-separable composite JWS (MLDSA65-Ed25519-SHA512), RFC 9964 AKP
+    and RFC 9864 Ed25519 JWKS, RFC 9449 Post-Quantum DPoP (< 8,192 B HTTP header budget), Zero-CDN WCAG 2.1 AA
+    Hosted Login & OIDC Consent UI, 3-Tier BotDefensePort, Upstream Federation Broker & SCIM 2.0 Atomic Offboarding,
+    Hybrid RBAC + Zanzibar ReBAC + ABAC AuthZ Engine, and SLH-DSA WORM Audit Anchors.
   description: >-
-    Clean-Room Standalone Modular Monolith in Rust 2024 + PostgreSQL 16 (:8469).
+    Clean-Room Standalone Modular Monolith in Rust 2024 + PostgreSQL 16 (:8469, 7 isolated schemas, V1..V9).
     All HTTP endpoints listen on :8460 over TLS 1.3 X25519MLKEM768 (rustls >= 0.23.46 + aws-lc-rs).
-    Classical Ed25519 / X25519 primitives strictly enforce dalek 3.0.0 (RUSTSEC-2026-0620).
-    Browser sessions use 256-bit opaque Phantom cookies (~135 B) to never overflow the 4 KB RFC 6265 cap.
+    Classical Ed25519 / X25519 primitives enforce dalek 3.0.0 (RUSTSEC-2026-0620) and ML-DSA-65 enforces
+    fips204 >= 0.5.2 (RUSTSEC-2026-0707). Browser sessions use 256-bit opaque Phantom cookies (~135 B)
+    respecting the 4,096 B RFC 6265bis ceiling, while sender-constrained DPoP headers enforce < 8,192 B.
   contact:
     name: Salus IAM Auth Maintainers
   license:
@@ -245,6 +246,99 @@ paths:
         "400":
           $ref: "#/components/responses/BadRequest"
 
+  /api/v1/tenants/{tenant_id}/users:
+    parameters:
+      - $ref: "#/components/parameters/TenantIdPath"
+    get:
+      operationId: listTenantUsers
+      tags: [Tenants]
+      summary: List directory principals and effective tenant roles
+      security:
+        - PhantomSessionCookie: []
+        - HybridPqcBearer: []
+        - OidcEdDsaBearer: []
+      parameters:
+        - $ref: "#/components/parameters/PageQuery"
+        - $ref: "#/components/parameters/LimitQuery"
+      responses:
+        "200":
+          description: Paginated tenant directory users.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TenantUserListResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      operationId: createTenantUser
+      tags: [Tenants]
+      summary: Create directory principal and bind initial RBAC/Zanzibar permissions
+      security:
+        - PhantomSessionCookie: []
+        - HybridPqcBearer: []
+        - OidcEdDsaBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateTenantUserRequest"
+      responses:
+        "201":
+          description: Tenant user created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PrincipalSummary"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /api/v1/tenants/{tenant_id}/users/{principal_id}:
+    parameters:
+      - $ref: "#/components/parameters/TenantIdPath"
+      - name: principal_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    patch:
+      operationId: updateTenantUser
+      tags: [Tenants]
+      summary: Update tenant directory principal role, permissions, or lock status
+      security:
+        - PhantomSessionCookie: []
+        - HybridPqcBearer: []
+        - OidcEdDsaBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateTenantUserRequest"
+      responses:
+        "200":
+          description: Principal updated.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PrincipalSummary"
+    delete:
+      operationId: deleteTenantUser
+      tags: [Tenants]
+      summary: Remove principal from tenant directory and revoke active sessions
+      security:
+        - PhantomSessionCookie: []
+        - HybridPqcBearer: []
+        - OidcEdDsaBearer: []
+      responses:
+        "204":
+          description: Principal removed and sessions revoked.
+
   /api/v1/tenants/{tenant_id}/keys:rotate:
     parameters:
       - $ref: "#/components/parameters/TenantIdPath"
@@ -367,6 +461,60 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/PqcJwksResponse"
+
+  /t/{tenant_slug}/login:
+    parameters:
+      - $ref: "#/components/parameters/TenantSlugPath"
+    get:
+      operationId: renderHostedLoginUi
+      tags: [AuthN]
+      summary: Render Zero-CDN WCAG 2.1 AA Hosted Login & Passkey/TOTP Step-Up UI (strict self CSP)
+      security: []
+      parameters:
+        - name: return_to
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Server-rendered HTML5 Hosted Login page with zero external assets.
+          content:
+            text/html:
+              schema:
+                type: string
+    post:
+      operationId: submitHostedLoginForm
+      tags: [AuthN]
+      summary: Submit Hosted Login credentials/TOTP (CSRF-guarded) and issue Phantom session cookie
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [email, password, csrf_token]
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+                totp_code:
+                  type: string
+                  pattern: "^[0-9]{6}$"
+                csrf_token:
+                  type: string
+                return_to:
+                  type: string
+      responses:
+        "302":
+          description: Authenticated; sets 135 B sovereign_iam_sid Phantom cookie and redirects to return_to or profile.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/RateLimited"
 
   /t/{tenant_slug}/authn/register:
     parameters:
@@ -558,10 +706,11 @@ paths:
   /t/{tenant_slug}/oauth2/par:
     parameters:
       - $ref: "#/components/parameters/TenantSlugPath"
+      - $ref: "#/components/parameters/DpopProofHeader"
     post:
       operationId: pushedAuthorizationRequest
       tags: [OAuth21]
-      summary: RFC 9126 Pushed Authorization Request enforcing PKCE S256
+      summary: RFC 9126 Pushed Authorization Request enforcing PKCE S256 and optional RFC 9449 dpop_jkt binding
       security: []
       requestBody:
         required: true
@@ -587,7 +736,7 @@ paths:
     get:
       operationId: authorizeOidc
       tags: [OAuth21]
-      summary: Issue OAuth 2.1 authorization_code bound to PKCE S256 challenge
+      summary: Issue OAuth 2.1 authorization_code (or redirect/render Hosted Login & WCAG 2.1 AA Consent UI)
       security:
         - PhantomSessionCookie: []
       parameters:
@@ -623,6 +772,11 @@ paths:
           required: false
           schema:
             type: string
+        - name: nonce
+          in: query
+          required: false
+          schema:
+            type: string
         - name: code_challenge
           in: query
           required: false
@@ -634,24 +788,68 @@ paths:
           schema:
             type: string
             enum: [S256]
+        - name: dpop_jkt
+          in: query
+          required: false
+          schema:
+            type: string
       responses:
+        "200":
+          description: Renders Zero-CDN WCAG 2.1 AA OIDC Scope Consent UI when first_party_skip_consent is false.
+          content:
+            text/html:
+              schema:
+                type: string
         "302":
-          description: Redirects to validated redirect_uri with single-use `code` and `state`.
+          description: Redirects to /t/{tenant_slug}/login if unauthenticated in browser, or to redirect_uri with single-use `code` and `state`.
         "400":
           $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /t/{tenant_slug}/oauth2/consent:
+    parameters:
+      - $ref: "#/components/parameters/TenantSlugPath"
+    post:
+      operationId: submitOidcConsent
+      tags: [OAuth21]
+      summary: Persist principal OIDC scope approval in authn.oidc_consents and complete authorization_code redirect
+      security:
+        - PhantomSessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [client_id, decision, csrf_token]
+              properties:
+                client_id:
+                  type: string
+                decision:
+                  type: string
+                  enum: [approve, deny]
+                csrf_token:
+                  type: string
+                request_uri:
+                  type: string
+      responses:
+        "302":
+          description: Redirects back to Relying Party redirect_uri with authorization `code` or `error=access_denied`.
         "401":
           $ref: "#/components/responses/Unauthorized"
 
   /t/{tenant_slug}/oauth2/token:
     parameters:
       - $ref: "#/components/parameters/TenantSlugPath"
+      - $ref: "#/components/parameters/DpopProofHeader"
     post:
       operationId: exchangeOAuthToken
       tags: [OAuth21]
       summary: >-
-        OAuth 2.1 Token Endpoint (Authorization Code + PKCE S256 -> 3-part EdDSA JWT,
-        Refresh Rotation with reuse family kill, Client Credentials, and RFC 8693 Token Exchange ->
-        4-part Composite Ed25519 + ML-DSA-65 Token)
+        OAuth 2.1 Token Endpoint (Authorization Code + PKCE S256, Refresh Rotation with reuse family kill,
+        Client Credentials, RFC 8693 Token Exchange -> 3-part RFC 10073 MLDSA65-Ed25519-SHA512 / RFC 9964 ML-DSA-65 AKP
+        / 4-part SovereignHybridPQC, and RFC 9449 DPoP cnf.jkt binding)
       security: []
       requestBody:
         required: true
@@ -664,7 +862,7 @@ paths:
               $ref: "#/components/schemas/TokenRequest"
       responses:
         "200":
-          description: Issued token set (classical 3-part EdDSA or 4-part Composite Ed25519+ML-DSA-65).
+          description: Issued token set (Bearer or DPoP sender-constrained).
           content:
             application/json:
               schema:
@@ -675,6 +873,47 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+
+  /t/{tenant_slug}/oauth2/userinfo:
+    parameters:
+      - $ref: "#/components/parameters/TenantSlugPath"
+      - $ref: "#/components/parameters/DpopProofHeader"
+    get:
+      operationId: getOidcUserInfo
+      tags: [OAuth21]
+      summary: OIDC Core §5.3 UserInfo endpoint supporting Bearer and RFC 9449 DPoP-bound access tokens
+      security:
+        - OidcEdDsaBearer: []
+        - HybridPqcBearer: []
+        - DpopSenderConstrained: []
+      responses:
+        "200":
+          description: Resolved OIDC subject profile, email, groups, and roles claims.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserInfoResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      operationId: postOidcUserInfo
+      tags: [OAuth21]
+      summary: OIDC Core §5.3 UserInfo POST endpoint supporting Bearer and RFC 9449 DPoP-bound access tokens
+      security:
+        - OidcEdDsaBearer: []
+        - HybridPqcBearer: []
+        - DpopSenderConstrained: []
+      responses:
+        "200":
+          description: Resolved OIDC subject profile, email, groups, and roles claims.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserInfoResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
 
   /t/{tenant_slug}/oauth2/introspect:
     parameters:
@@ -1051,17 +1290,26 @@ components:
     OidcEdDsaBearer:
       type: http
       scheme: bearer
-      bearerFormat: JWT-EdDSA
-      description: Standard 3-part RFC 7519 EdDSA JWT verified via /.well-known/jwks.json.
+      bearerFormat: JWT-Ed25519
+      description: Standard 3-part RFC 7519 / RFC 9068 Ed25519 (RFC 9864) or EdDSA JWT verified via /.well-known/jwks.json.
     HybridPqcBearer:
       type: http
       scheme: bearer
-      bearerFormat: SovereignHybridPQC
-      description: 4-part Composite Ed25519 + ML-DSA-65 token verified via /.well-known/pqc-jwks.json and iam-pqc-sdk.
+      bearerFormat: PQC-JWS-or-SovereignHybridPQC
+      description: >-
+        3-part RFC 10073 non-separable composite JWS (MLDSA65-Ed25519-SHA512), 3-part RFC 9964 AKP JWS (ML-DSA-65),
+        or 4-part legacy SovereignHybridPQC (Ed25519 + ML-DSA-65) verified via /.well-known/pqc-jwks.json and iam-pqc-sdk.
+    DpopSenderConstrained:
+      type: apiKey
+      in: header
+      name: Authorization
+      description: >-
+        RFC 9449 sender-constrained header `Authorization: DPoP <at+jwt>` paired with single-use `DPoP: <dpop+jwt>`
+        (total combined header budget strictly < 8,192 B per AD-11 / RFC 9700).
     ScimBearer:
       type: http
       scheme: bearer
-      description: Scoped SCIM 2.0 provisioning bearer token hashed & sealed via Vault KV v2.
+      description: Scoped SCIM 2.0 provisioning bearer token hashed & sealed via SecretStorePort.
 
   headers:
     CorrelationId:
@@ -1119,6 +1367,15 @@ components:
       in: header
       required: false
       description: Single-use O(1) attestation token issued by /api/v1/defense/verify when Tier 0/1/2 gate triggers.
+      schema:
+        type: string
+    DpopProofHeader:
+      name: DPoP
+      in: header
+      required: false
+      description: >-
+        RFC 9449 single-use DPoP proof JWS (`typ: "dpop+jwt"`) signed with `Ed25519` (`OKP`),
+        `ML-DSA-65` (`AKP` RFC 9964), or `MLDSA65-Ed25519-SHA512` (RFC 10073).
       schema:
         type: string
 
@@ -1411,6 +1668,14 @@ components:
           type: array
           items:
             type: string
+        require_dpop:
+          type: boolean
+          default: false
+          description: Enforce RFC 9449 DPoP sender-constrained proofs across PAR, code exchange, and refresh rotation (AD-11).
+        first_party_skip_consent:
+          type: boolean
+          default: true
+          description: Skip interactive OIDC consent UI for trusted first-party apps; set false for third-party RPs (AD-14).
 
     CreateClientAppResponse:
       type: object
@@ -1430,6 +1695,10 @@ components:
           description: Returned only once at creation for confidential clients; stored hashed/sealed.
         app_kind:
           type: string
+        require_dpop:
+          type: boolean
+        first_party_skip_consent:
+          type: boolean
         created_at:
           type: string
           format: date-time
@@ -1584,6 +1853,9 @@ components:
         revocation_endpoint:
           type: string
           format: uri
+        userinfo_endpoint:
+          type: string
+          format: uri
         jwks_uri:
           type: string
           format: uri
@@ -1599,12 +1871,17 @@ components:
           type: array
           items:
             type: string
-            enum: [EdDSA]
+            enum: [Ed25519, EdDSA]
+        dpop_signing_alg_values_supported:
+          type: array
+          items:
+            type: string
+            enum: [Ed25519, EdDSA, ML-DSA-65, MLDSA65-Ed25519-SHA512]
         token_exchange_pqc_suites_supported:
           type: array
           items:
             type: string
-            enum: ["Ed25519+ML-DSA-65"]
+            enum: ["MLDSA65-Ed25519-SHA512", "ML-DSA-65", "Ed25519+ML-DSA-65"]
 
     StandardJwksResponse:
       type: object
@@ -1624,7 +1901,7 @@ components:
                 enum: [Ed25519]
               alg:
                 type: string
-                enum: [EdDSA]
+                enum: [Ed25519, EdDSA]
               use:
                 type: string
                 enum: [sig]
@@ -1632,6 +1909,36 @@ components:
                 type: string
               x:
                 type: string
+
+    AkpJwk:
+      type: object
+      additionalProperties: false
+      required: [kty, alg, use, kid, pub, status, not_before, expires_at]
+      properties:
+        kty:
+          type: string
+          enum: [AKP]
+        alg:
+          type: string
+          enum: ["ML-DSA-65", "MLDSA65-Ed25519-SHA512"]
+        use:
+          type: string
+          enum: [sig]
+        kid:
+          type: string
+          examples: ["sovereign-iam-sig-2026-01#mldsa65", "sovereign-iam-sig-2026-01#composite"]
+        pub:
+          type: string
+          description: Base64URL raw public key (1,952 B for ML-DSA-65 or 1,984 B for RFC 10073 composite).
+        status:
+          type: string
+          enum: [next, active, retiring, revoked]
+        not_before:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
 
     PqcJwksResponse:
       type: object
@@ -1655,17 +1962,25 @@ components:
                 type: string
               status:
                 type: string
-                enum: [active, retiring, revoked]
+                enum: [next, active, retiring, revoked]
               ed25519_pub_b64u:
                 type: string
               mldsa65_pub_b64u:
                 type: string
+              composite_ed25519_pub_b64u:
+                type: string
+                description: Domain-isolated Ed25519 subkey bound exclusively to RFC 10073 composite signatures.
               not_before:
                 type: string
                 format: date-time
               expires_at:
                 type: string
                 format: date-time
+        akp_keys:
+          type: array
+          description: RFC 9964 Algorithm Key Pair (AKP) entries for standalone ML-DSA-65 and RFC 10073 composite verification.
+          items:
+            $ref: "#/components/schemas/AkpJwk"
 
     RegisterPrincipalRequest:
       type: object
@@ -1706,6 +2021,65 @@ components:
         created_at:
           type: string
           format: date-time
+
+    CreateTenantUserRequest:
+      type: object
+      additionalProperties: false
+      required: [email, display_name, password, role]
+      properties:
+        email:
+          type: string
+          format: email
+        display_name:
+          type: string
+          minLength: 2
+          maxLength: 120
+        password:
+          type: string
+          minLength: 12
+          maxLength: 128
+        role:
+          type: string
+          enum: [admin, operator, viewer]
+        permissions:
+          type: array
+          items:
+            type: string
+
+    UpdateTenantUserRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        display_name:
+          type: string
+          minLength: 2
+          maxLength: 120
+        role:
+          type: string
+          enum: [admin, operator, viewer]
+        permissions:
+          type: array
+          items:
+            type: string
+        status:
+          type: string
+          enum: [active, locked, offboarded]
+
+    TenantUserListResponse:
+      type: object
+      additionalProperties: false
+      required: [data, total, page, limit]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/PrincipalSummary"
+        total:
+          type: integer
+        page:
+          type: integer
+        limit:
+          type: integer
 
     LoginRequest:
       type: object
@@ -1853,6 +2227,9 @@ components:
         code_challenge_method:
           type: string
           enum: [S256]
+        dpop_jkt:
+          type: string
+          description: Optional RFC 9449 / RFC 9964 §6 Base64URL SHA-256 JWK thumbprint binding PAR to presenter key.
 
     ParResponse:
       type: object
@@ -1898,6 +2275,8 @@ components:
           type: string
           enum:
             - "urn:ietf:params:oauth:token-type:access_token"
+            - "urn:ietf:params:oauth:token-type:pqc-composite-jws"
+            - "urn:ietf:params:oauth:token-type:mldsa65-jws"
             - "urn:sovereign:params:oauth:token-type:pqc-hybrid-jwt"
         audience:
           type: string
@@ -1913,6 +2292,17 @@ components:
         artifact_sha256:
           type: string
           pattern: "^[0-9a-f]{64}$"
+        dpop_jkt:
+          type: string
+
+    JwtConfirmationClaim:
+      type: object
+      additionalProperties: false
+      required: [jkt]
+      properties:
+        jkt:
+          type: string
+          description: RFC 7638 (OKP) or RFC 9964 §6 (AKP) Base64URL SHA-256 JWK thumbprint.
 
     TokenResponse:
       type: object
@@ -1928,7 +2318,7 @@ components:
           type: string
         token_type:
           type: string
-          enum: [Bearer]
+          enum: [Bearer, DPoP]
         expires_in:
           type: integer
         scope:
@@ -1938,6 +2328,30 @@ components:
           format: uuid
         suite_id:
           type: string
+
+    UserInfoResponse:
+      type: object
+      required: [sub]
+      properties:
+        sub:
+          type: string
+        email:
+          type: string
+          format: email
+        email_verified:
+          type: boolean
+        name:
+          type: string
+        preferred_username:
+          type: string
+        groups:
+          type: array
+          items:
+            type: string
+        roles:
+          type: array
+          items:
+            type: string
 
     IntrospectRequest:
       type: object
@@ -1955,19 +2369,26 @@ components:
           type: boolean
         token_format:
           type: string
-          enum: [phantom_opaque, oidc_eddsa, hybrid_pqc_mldsa65]
+          enum: [phantom_opaque, oidc_eddsa, rfc10073_composite_jws, rfc9964_mldsa65_jws, hybrid_pqc_mldsa65]
         sub:
           type: string
-          format: uuid
         tenant_id:
           type: string
           format: uuid
         scope:
           type: string
+        amr:
+          type: array
+          items:
+            type: string
         exp:
           type: integer
         suite_id:
           type: string
+        artifact_sha256:
+          type: string
+        cnf:
+          $ref: "#/components/schemas/JwtConfirmationClaim"
 
     RevokeTokenRequest:
       type: object
