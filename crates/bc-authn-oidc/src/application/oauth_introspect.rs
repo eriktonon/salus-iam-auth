@@ -1,14 +1,23 @@
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use chrono::{DateTime, Duration, Utc};
-use iam_pqc_sdk::{TokenVerificationOptions, verify_eddsa_oidc_jwt, verify_hybrid_pqc_token};
-use kernel_pqc::{SUITE_SIG_EDDSA, SUITE_SIG_HYBRID};
+use chrono::{DateTime, Duration, TimeZone, Utc};
+use iam_pqc_sdk::{
+    TokenVerificationOptions, verify_eddsa_oidc_jwt, verify_hybrid_pqc_token,
+    verify_pqc_access_token,
+};
+use kernel_pqc::{
+    ALG_ED25519_RFC9864, JwtClaims, PqcJwksDocument, SUITE_SIG_EDDSA, SUITE_SIG_HYBRID,
+    SUITE_SIG_MLDSA65_AKP, SUITE_SIG_RFC10073, StandardJwksDocument,
+};
 use kernel_types::{KernelError, PrincipalId};
 use uuid::Uuid;
 
 use crate::application::oauth21_service::OAuth21Service;
 use crate::domain::models::{PrincipalStatus, sha256_hex_digest};
 use crate::domain::oauth_models::{IntrospectionOutput, TokenFormat};
+
+/// Hard ceiling (`900s`) on JTI revocation denylist TTL (`F-03`, `AD-04`).
+const MAX_REVOKED_JTI_TTL_SECS: i64 = 900;
 
 impl OAuth21Service {
     pub async fn introspect_token(
@@ -41,33 +50,19 @@ impl OAuth21Service {
                 exp: Some(sess.expires_at.timestamp()),
                 suite_id: Some(sess.transport_pqc_suite),
                 artifact_sha256: None,
+                cnf: None,
             });
         }
 
         let (std_jwks, pqc_jwks) = self.tenant_ctx.load_verifying_jwks(tenant_id).await?;
-        let mut opts = TokenVerificationOptions::new(issuer_url, "", now);
-
-        let (claims, fmt, suite) = if dot_count == 2 {
-            let Some(aud) = peek_first_audience(raw_token) else {
-                return Ok(IntrospectionOutput::inactive());
-            };
-            opts.expected_audience = aud;
-            let Ok(c) = verify_eddsa_oidc_jwt(raw_token, &std_jwks, &opts) else {
-                return Ok(IntrospectionOutput::inactive());
-            };
-            (c, TokenFormat::OidcEddsa, SUITE_SIG_EDDSA)
-        } else if dot_count == 3 {
-            let Some(aud) = peek_first_audience(raw_token) else {
-                return Ok(IntrospectionOutput::inactive());
-            };
-            opts.expected_audience = aud;
-            let Ok(c) = verify_hybrid_pqc_token(raw_token, &pqc_jwks, &opts) else {
-                return Ok(IntrospectionOutput::inactive());
-            };
-            (c, TokenFormat::HybridPqcMldsa65, SUITE_SIG_HYBRID)
-        } else {
+        let Some((claims, fmt, suite)) =
+            verify_any_tenant_jwt(raw_token, &issuer_url, &std_jwks, &pqc_jwks, now)
+        else {
             return Ok(IntrospectionOutput::inactive());
         };
+        if claims.tenant_id != tenant_id || claims.token_use.as_deref() == Some("id") {
+            return Ok(IntrospectionOutput::inactive());
+        }
 
         if let Ok(jti_uuid) = Uuid::parse_str(&claims.jti)
             && self.repo.is_jti_revoked(tenant_id, jti_uuid).await?
@@ -92,8 +87,9 @@ impl OAuth21Service {
             scope: claims.scope,
             amr: claims.amr,
             exp: Some(claims.exp),
-            suite_id: Some(suite.to_owned()),
+            suite_id: Some(suite),
             artifact_sha256: claims.artifact_sha256,
+            cnf: claims.cnf,
         })
     }
 
@@ -103,7 +99,23 @@ impl OAuth21Service {
         raw_token: &str,
         now: DateTime<Utc>,
     ) -> Result<(), KernelError> {
-        let (tenant_id, _, _) = self
+        self.revoke_token_authenticated(tenant_slug, raw_token, None, None, now)
+            .await
+    }
+
+    /// RFC 7009 §2.2 cryptographically verified revocation (`F-03`):
+    /// verifies JWT signature (`EdDSA`/`Ed25519`, `RFC 10073`, `ML-DSA-65`, or 4-part hybrid)
+    /// BEFORE inserting `jti` into `revoked_hybrid_jtis`, clamps `exp <= now + 900s`, enforces
+    /// optional caller/client ownership, and returns `Ok(())` without DB writes on invalid tokens.
+    pub async fn revoke_token_authenticated(
+        &self,
+        tenant_slug: &str,
+        raw_token: &str,
+        caller_client_id: Option<&str>,
+        caller_principal_id: Option<PrincipalId>,
+        now: DateTime<Utc>,
+    ) -> Result<(), KernelError> {
+        let (tenant_id, issuer_url, _) = self
             .tenant_ctx
             .resolve_tenant_issuer_and_id(tenant_slug)
             .await?;
@@ -114,6 +126,11 @@ impl OAuth21Service {
             if let Some(sess) = self.repo.find_active_session_by_hash(&hash, now).await?
                 && sess.tenant_id == tenant_id
             {
+                if let Some(pid) = caller_principal_id
+                    && sess.principal_id != pid
+                {
+                    return Ok(());
+                }
                 self.repo.revoke_session(tenant_id, sess.session_id).await?;
                 return Ok(());
             }
@@ -124,16 +141,92 @@ impl OAuth21Service {
             return Ok(());
         }
 
-        if let Some((jti, sub, exp, fmt)) = peek_jwt_jti_sub_exp(raw_token, dot_count) {
-            let exp_dt = chrono::TimeZone::timestamp_opt(&Utc, exp, 0)
-                .single()
-                .unwrap_or_else(|| now + Duration::minutes(15));
-            self.repo
-                .revoke_jti(tenant_id, jti, sub, fmt, "rfc7009_revocation", exp_dt)
-                .await?;
+        let (std_jwks, pqc_jwks) = self.tenant_ctx.load_verifying_jwks(tenant_id).await?;
+        let Some((claims, fmt, _)) =
+            verify_any_tenant_jwt(raw_token, &issuer_url, &std_jwks, &pqc_jwks, now)
+        else {
+            return Ok(());
+        };
+        if claims.tenant_id != tenant_id {
+            return Ok(());
         }
+        if let Some(cid) = caller_client_id
+            && claims.sub != cid
+            && !claims.aud.iter().any(|a| a == cid)
+        {
+            return Ok(());
+        }
+        if caller_client_id.is_none()
+            && let Some(pid) = caller_principal_id
+            && claims.sub != pid.to_string()
+        {
+            return Ok(());
+        }
+
+        let Ok(jti) = Uuid::parse_str(&claims.jti) else {
+            return Ok(());
+        };
+        let sub_pid = Uuid::parse_str(&claims.sub)
+            .ok()
+            .map(PrincipalId::from_uuid);
+        let max_exp = now + Duration::seconds(MAX_REVOKED_JTI_TTL_SECS);
+        let raw_exp_dt = Utc.timestamp_opt(claims.exp, 0).single().unwrap_or(max_exp);
+        let clamped_exp = raw_exp_dt.min(max_exp).max(now);
+
+        self.repo
+            .revoke_jti(
+                tenant_id,
+                jti,
+                sub_pid,
+                fmt,
+                "rfc7009_revocation",
+                clamped_exp,
+            )
+            .await?;
         Ok(())
     }
+}
+
+pub(crate) fn verify_any_tenant_jwt(
+    raw_token: &str,
+    issuer_url: &str,
+    std_jwks: &StandardJwksDocument,
+    pqc_jwks: &PqcJwksDocument,
+    now: DateTime<Utc>,
+) -> Option<(JwtClaims, TokenFormat, String)> {
+    let dot_count = raw_token.chars().filter(|c| *c == '.').count();
+    let aud = peek_first_audience(raw_token)?;
+    let opts = TokenVerificationOptions::new(issuer_url, aud, now);
+
+    match dot_count {
+        2 => match peek_header_alg(raw_token)?.as_str() {
+            "EdDSA" | ALG_ED25519_RFC9864 => {
+                let c = verify_eddsa_oidc_jwt(raw_token, std_jwks, &opts).ok()?;
+                Some((c, TokenFormat::OidcEddsa, SUITE_SIG_EDDSA.to_owned()))
+            }
+            alg @ (SUITE_SIG_RFC10073 | SUITE_SIG_MLDSA65_AKP) => {
+                let c = verify_pqc_access_token(raw_token, pqc_jwks, &opts).ok()?;
+                Some((c, TokenFormat::HybridPqcMldsa65, alg.to_owned()))
+            }
+            _ => None,
+        },
+        3 => {
+            let c = verify_hybrid_pqc_token(raw_token, pqc_jwks, &opts).ok()?;
+            Some((
+                c,
+                TokenFormat::HybridPqcMldsa65,
+                SUITE_SIG_HYBRID.to_owned(),
+            ))
+        }
+        _ => None,
+    }
+}
+
+fn peek_header_alg(raw_jwt: &str) -> Option<String> {
+    let seg = raw_jwt.split('.').next()?;
+    let bytes = URL_SAFE_NO_PAD.decode(seg).ok()?;
+    let val: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    val.get("alg")?.as_str().map(str::to_owned)
 }
 
 fn peek_first_audience(raw_jwt: &str) -> Option<String> {
@@ -145,26 +238,4 @@ fn peek_first_audience(raw_jwt: &str) -> Option<String> {
         .first()?
         .as_str()
         .map(str::to_owned)
-}
-
-fn peek_jwt_jti_sub_exp(
-    raw_jwt: &str,
-    dot_count: usize,
-) -> Option<(Uuid, Option<PrincipalId>, i64, TokenFormat)> {
-    let fmt = match dot_count {
-        2 => TokenFormat::OidcEddsa,
-        3 => TokenFormat::HybridPqcMldsa65,
-        _ => return None,
-    };
-    let seg = raw_jwt.split('.').nth(1)?;
-    let bytes = URL_SAFE_NO_PAD.decode(seg).ok()?;
-    let val: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-    let jti = Uuid::parse_str(val.get("jti")?.as_str()?).ok()?;
-    let exp = val.get("exp")?.as_i64()?;
-    let sub = val
-        .get("sub")
-        .and_then(|v| v.as_str())
-        .and_then(|s| Uuid::parse_str(s).ok())
-        .map(PrincipalId::from_uuid);
-    Some((jti, sub, exp, fmt))
 }

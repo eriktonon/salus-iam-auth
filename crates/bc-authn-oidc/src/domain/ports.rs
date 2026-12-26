@@ -8,14 +8,15 @@ use uuid::Uuid;
 
 use crate::domain::models::{
     AuthenticatedPrincipalView, NewPasskeyCredential, NewPhantomSession, NewPrincipalInput,
-    PasskeyCredentialRecord, PhantomSessionRecord, PrincipalRecord, PrincipalStatus,
+    OidcPrincipalClaims, PasskeyCredentialRecord, PhantomSessionRecord, PrincipalRecord,
+    PrincipalStatus,
 };
 use crate::domain::oauth_models::{
-    AuthorizationCodeRecord, OAuthClientContext, ParRequestRecord, RefreshRotationOutcome,
-    RefreshTokenRecord, RotateRefreshInput, TokenFormat,
+    AuthorizationCodeRecord, OAuthClientContext, OidcConsentRecord, ParRequestRecord,
+    RefreshRotationOutcome, RefreshTokenRecord, RotateRefreshInput, TokenFormat,
 };
 
-/// Hexagonal persistence port for `schema: authn` (`sovereign-iam-api-contract.md` §4, `V4`).
+/// Hexagonal persistence port for `schema: authn` (`sovereign-iam-api-contract.md` §4, `V4`, `V9`).
 #[async_trait]
 pub trait AuthnRepository: Send + Sync {
     async fn create_principal(
@@ -65,6 +66,23 @@ pub trait AuthnRepository: Send + Sync {
         tenant_id: TenantId,
         principal_id: PrincipalId,
         now: DateTime<Utc>,
+    ) -> Result<(), KernelError>;
+
+    /// Atomically claims a monotonic RFC 6238 30s TOTP step (`authn.principals.totp_last_used_step`, `V9` / `F-15`).
+    async fn try_claim_totp_step(
+        &self,
+        tenant_id: TenantId,
+        principal_id: PrincipalId,
+        step: i64,
+        now: DateTime<Utc>,
+    ) -> Result<bool, KernelError>;
+
+    /// Configures or disables TOTP MFA secret seed for a principal.
+    async fn configure_principal_totp(
+        &self,
+        tenant_id: TenantId,
+        principal_id: PrincipalId,
+        encrypted_seed: Option<Vec<u8>>,
     ) -> Result<(), KernelError>;
 
     async fn create_phantom_session(
@@ -159,6 +177,21 @@ pub trait AuthnRepository: Send + Sync {
         principal_id: PrincipalId,
         reason: &str,
     ) -> Result<u64, KernelError>;
+
+    async fn get_oidc_consent(
+        &self,
+        tenant_id: TenantId,
+        principal_id: PrincipalId,
+        client_id: &str,
+    ) -> Result<Option<OidcConsentRecord>, KernelError>;
+
+    async fn upsert_oidc_consent(
+        &self,
+        tenant_id: TenantId,
+        principal_id: PrincipalId,
+        client_id: &str,
+        granted_scopes: &str,
+    ) -> Result<OidcConsentRecord, KernelError>;
 }
 
 /// Driven port bridged in `iam-server` so `bc-authn-oidc` never imports `bc-tenants` (`AD-01`).
@@ -194,4 +227,13 @@ pub trait TenantOAuthContextPort: Send + Sync {
         &self,
         tenant_id: TenantId,
     ) -> Result<(StandardJwksDocument, PqcJwksDocument), KernelError>;
+
+    async fn resolve_principal_oidc_claims(
+        &self,
+        _tenant_id: TenantId,
+        _principal_id: PrincipalId,
+        _scope: &str,
+    ) -> Result<OidcPrincipalClaims, KernelError> {
+        Ok(OidcPrincipalClaims::default())
+    }
 }

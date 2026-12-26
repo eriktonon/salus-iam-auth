@@ -10,16 +10,33 @@ use crate::domain::ports::{
     ConsumeNonceRecord, DeviceKeyRegistryPort, NonceReplayStorePort, RiskPolicyRepositoryPort,
 };
 
-/// In-memory `O(1)` atomic single-use JTI & nonce replay ledger.
-#[derive(Default)]
+/// Default hard ceiling on active unexpired nonces in `InMemoryNonceReplayStore` (`F-17`).
+pub const DEFAULT_REPLAY_STORE_CAPACITY: usize = 131_072;
+
+/// In-memory `O(1)` atomic single-use JTI & nonce replay ledger with hard memory ceiling (`F-17`).
 pub struct InMemoryNonceReplayStore {
     consumed: RwLock<HashMap<(TenantId, String), DateTime<Utc>>>,
+    max_capacity: usize,
+}
+
+impl Default for InMemoryNonceReplayStore {
+    fn default() -> Self {
+        Self::with_capacity(DEFAULT_REPLAY_STORE_CAPACITY)
+    }
 }
 
 impl InMemoryNonceReplayStore {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    #[must_use]
+    pub fn with_capacity(max_capacity: usize) -> Self {
+        Self {
+            consumed: RwLock::new(HashMap::new()),
+            max_capacity: max_capacity.max(1),
+        }
     }
 }
 
@@ -33,6 +50,9 @@ impl NonceReplayStorePort for InMemoryNonceReplayStore {
         guard.retain(|_, exp| *exp > rec.now);
         let key = (rec.tenant_id, rec.nonce_jti_sha256.to_owned());
         if guard.contains_key(&key) {
+            return Ok(false);
+        }
+        if guard.len() >= self.max_capacity {
             return Ok(false);
         }
         guard.insert(key, rec.expires_at);

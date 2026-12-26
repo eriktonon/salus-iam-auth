@@ -18,6 +18,7 @@ struct PgParRow {
     oidc_nonce: Option<String>,
     code_challenge_s256: String,
     code_challenge_method: String,
+    dpop_jkt: Option<String>,
     expires_at: DateTime<Utc>,
 }
 
@@ -35,6 +36,7 @@ struct PgAuthCodeRow {
     amr: Vec<String>,
     code_challenge_s256: String,
     code_challenge_method: String,
+    dpop_jkt: Option<String>,
     expires_at: DateTime<Utc>,
 }
 
@@ -43,9 +45,10 @@ pub(crate) async fn pg_store_par(pool: &PgPool, par: ParRequestRecord) -> Result
         r#"
         INSERT INTO authn.par_requests (
             id, tenant_id, client_id, request_uri, redirect_uri, response_type,
-            scope, state, oidc_nonce, code_challenge_s256, code_challenge_method, expires_at
+            scope, state, oidc_nonce, code_challenge_s256, code_challenge_method,
+            dpop_jkt, expires_at
         )
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
         "#,
     )
     .bind(par.id)
@@ -59,6 +62,7 @@ pub(crate) async fn pg_store_par(pool: &PgPool, par: ParRequestRecord) -> Result
     .bind(&par.oidc_nonce)
     .bind(&par.code_challenge_s256)
     .bind(&par.code_challenge_method)
+    .bind(&par.dpop_jkt)
     .bind(par.expires_at)
     .execute(pool)
     .await
@@ -78,7 +82,8 @@ pub(crate) async fn pg_consume_par(
         SET consumed_at = $3
         WHERE tenant_id = $1 AND request_uri = $2 AND consumed_at IS NULL AND expires_at > $3
         RETURNING id, tenant_id, client_id, request_uri, redirect_uri, response_type,
-                  scope, state, oidc_nonce, code_challenge_s256, code_challenge_method, expires_at
+                  scope, state, oidc_nonce, code_challenge_s256, code_challenge_method,
+                  dpop_jkt, expires_at
         "#,
     )
     .bind(tenant_id.into_uuid())
@@ -100,6 +105,7 @@ pub(crate) async fn pg_consume_par(
         oidc_nonce: r.oidc_nonce,
         code_challenge_s256: r.code_challenge_s256,
         code_challenge_method: r.code_challenge_method,
+        dpop_jkt: r.dpop_jkt,
         expires_at: r.expires_at,
     }))
 }
@@ -112,9 +118,10 @@ pub(crate) async fn pg_store_code(
         r#"
         INSERT INTO authn.authorization_codes (
             id, tenant_id, principal_id, session_id, client_id, code_sha256,
-            redirect_uri, scope, oidc_nonce, amr, code_challenge_s256, code_challenge_method, expires_at
+            redirect_uri, scope, oidc_nonce, amr, code_challenge_s256,
+            code_challenge_method, dpop_jkt, expires_at
         )
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
         "#,
     )
     .bind(code.id)
@@ -129,6 +136,7 @@ pub(crate) async fn pg_store_code(
     .bind(&code.amr)
     .bind(&code.code_challenge_s256)
     .bind(&code.code_challenge_method)
+    .bind(&code.dpop_jkt)
     .bind(code.expires_at)
     .execute(pool)
     .await
@@ -148,7 +156,8 @@ pub(crate) async fn pg_consume_code(
         SET consumed_at = $3
         WHERE tenant_id = $1 AND code_sha256 = $2 AND consumed_at IS NULL AND expires_at > $3
         RETURNING id, tenant_id, principal_id, session_id, client_id, code_sha256,
-                  redirect_uri, scope, oidc_nonce, amr, code_challenge_s256, code_challenge_method, expires_at
+                  redirect_uri, scope, oidc_nonce, amr, code_challenge_s256,
+                  code_challenge_method, dpop_jkt, expires_at
         "#,
     )
     .bind(tenant_id.into_uuid())
@@ -171,6 +180,7 @@ pub(crate) async fn pg_consume_code(
         amr: r.amr,
         code_challenge_s256: r.code_challenge_s256,
         code_challenge_method: r.code_challenge_method,
+        dpop_jkt: r.dpop_jkt,
         expires_at: r.expires_at,
     }))
 }

@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use kernel_types::{KernelError, PaginationQuery, PrincipalId, TenantId};
 use sqlx::PgPool;
 
-use crate::adapters::pg_rows::{PgAuditEventRow, PgWormAnchorRow};
+use crate::adapters::pg_rows::{PgAuditEventRow, PgWormAnchorRow, encode_worm_uri_with_slh_pub};
 use crate::application::hash_chain::{GENESIS_PREV_HASH, build_chained_audit_record};
 use crate::domain::models::{
     ChainedAuditRecord, NewAuditEvent, NewSlhDsaWormAnchor, WormAnchorRecord,
@@ -125,6 +125,10 @@ impl AuditLedgerRepository for PgAuditLedgerRepository {
         &self,
         anchor: NewSlhDsaWormAnchor,
     ) -> Result<WormAnchorRecord, KernelError> {
+        let encoded_uri = encode_worm_uri_with_slh_pub(
+            anchor.external_worm_object_uri.as_deref(),
+            &anchor.slh_dsa_pub_b64u,
+        );
         let row = sqlx::query_as::<_, PgWormAnchorRow>(
             r#"
             INSERT INTO audit.worm_anchors (
@@ -158,7 +162,7 @@ impl AuditLedgerRepository for PgAuditLedgerRepository {
         .bind(&anchor.slh_dsa_key_id)
         .bind(&anchor.slh_dsa_suite)
         .bind(&anchor.slh_dsa_shake_128f_sig)
-        .bind(&anchor.external_worm_object_uri)
+        .bind(&encoded_uri)
         .fetch_one(&self.pool)
         .await
         .map_err(|e| KernelError::Conflict(format!("commit_slh_dsa_worm_anchor: {e}")))?;

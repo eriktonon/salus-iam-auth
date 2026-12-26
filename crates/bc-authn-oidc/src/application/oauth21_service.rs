@@ -5,10 +5,11 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::{DateTime, Duration, Utc};
 use kernel_pqc::fill_os_random;
 use kernel_types::KernelError;
-use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 use uuid::Uuid;
 
+pub use crate::application::token_grants::verify_pkce_s256;
+use crate::application::token_refresh::scope_allowed_by_client;
 use crate::domain::models::sha256_hex_digest;
 use crate::domain::oauth_models::{
     AuthorizationCodeRecord, AuthorizeCodeInput, AuthorizeCodeIssued, ParCreatedOutput,
@@ -16,7 +17,7 @@ use crate::domain::oauth_models::{
 };
 use crate::domain::ports::{AuthnRepository, TenantOAuthContextPort};
 
-/// OAuth 2.1 PAR, Authorize (PKCE `S256` mandatory), Token, Introspect & Revoke service (`AD-04`, `AD-06`).
+/// OAuth 2.1 PAR, Authorize (PKCE `S256` mandatory), DPoP, Token, UserInfo, Introspect & Revoke service (`AD-04`, `AD-06`, `AD-11`).
 pub struct OAuth21Service {
     pub(crate) repo: Arc<dyn AuthnRepository>,
     pub(crate) tenant_ctx: Arc<dyn TenantOAuthContextPort>,
@@ -64,6 +65,14 @@ impl OAuth21Service {
             ));
         }
 
+        let dpop_jkt = normalize_optional_jkt(input.dpop_jkt);
+        if client.require_dpop && dpop_jkt.is_none() {
+            return Err(KernelError::Unauthorized(
+                "DPoP proof (dpop_jkt) is required for this OAuth client".to_owned(),
+            ));
+        }
+        let effective_scope = intersect_client_scopes(&input.scope, &client.allowed_scopes)?;
+
         let request_uri = format!("urn:ietf:params:oauth:request_uri:{}", Uuid::now_v7());
         let expires_at = now + Duration::seconds(60);
         self.repo
@@ -74,11 +83,12 @@ impl OAuth21Service {
                 request_uri: request_uri.clone(),
                 redirect_uri: input.redirect_uri,
                 response_type: "code".to_owned(),
-                scope: input.scope,
+                scope: effective_scope,
                 state: input.state,
                 oidc_nonce: input.nonce,
                 code_challenge_s256: input.code_challenge,
                 code_challenge_method: "S256".to_owned(),
+                dpop_jkt,
                 expires_at,
             })
             .await?;
@@ -95,7 +105,13 @@ impl OAuth21Service {
         input: AuthorizeCodeInput,
         now: DateTime<Utc>,
     ) -> Result<AuthorizeCodeIssued, KernelError> {
-        let (redirect_uri, scope, state, oidc_nonce, challenge_s256) =
+        let client = self
+            .tenant_ctx
+            .resolve_client_metadata(tenant_slug, &input.client_id)
+            .await?;
+        let req_jkt = normalize_optional_jkt(input.dpop_jkt);
+
+        let (redirect_uri, scope, state, oidc_nonce, challenge_s256, dpop_jkt) =
             if let Some(req_uri) = input.request_uri.as_deref() {
                 let par = self
                     .repo
@@ -111,12 +127,21 @@ impl OAuth21Service {
                         "PAR client_id mismatch".to_owned(),
                     ));
                 }
+                if let (Some(par_jkt), Some(in_jkt)) = (&par.dpop_jkt, &req_jkt)
+                    && !bool::from(par_jkt.as_bytes().ct_eq(in_jkt.as_bytes()))
+                {
+                    return Err(KernelError::Unauthorized(
+                        "DPoP JWK thumbprint mismatch with PAR request".to_owned(),
+                    ));
+                }
+                let effective_scope = intersect_client_scopes(&par.scope, &client.allowed_scopes)?;
                 (
                     par.redirect_uri,
-                    par.scope,
+                    effective_scope,
                     par.state,
                     par.oidc_nonce,
                     par.code_challenge_s256,
+                    par.dpop_jkt.or(req_jkt),
                 )
             } else {
                 let rt = input.response_type.as_deref().unwrap_or("");
@@ -127,10 +152,6 @@ impl OAuth21Service {
                 let redirect = input
                     .redirect_uri
                     .ok_or_else(|| KernelError::validation_field("redirect_uri", "required"))?;
-                let client = self
-                    .tenant_ctx
-                    .resolve_client_metadata(tenant_slug, &input.client_id)
-                    .await?;
                 if client.redirect_uris.is_empty()
                     || !client.redirect_uris.iter().any(|u| u == &redirect)
                 {
@@ -139,12 +160,15 @@ impl OAuth21Service {
                         "redirect_uri does not match registered client redirect_uris",
                     ));
                 }
+                let raw_scope = input.scope.as_deref().unwrap_or("openid");
+                let effective_scope = intersect_client_scopes(raw_scope, &client.allowed_scopes)?;
                 (
                     redirect,
-                    input.scope.unwrap_or_else(|| "openid".to_owned()),
+                    effective_scope,
                     input.state,
                     input.oidc_nonce,
                     chal.to_owned(),
+                    req_jkt,
                 )
             };
 
@@ -172,6 +196,7 @@ impl OAuth21Service {
                 },
                 code_challenge_s256: challenge_s256,
                 code_challenge_method: "S256".to_owned(),
+                dpop_jkt,
                 expires_at,
             })
             .await?;
@@ -195,34 +220,54 @@ impl OAuth21Service {
     }
 }
 
-pub fn verify_pkce_s256(
-    code_verifier: &str,
-    expected_challenge_s256: &str,
-) -> Result<(), KernelError> {
-    if !(43..=128).contains(&code_verifier.len()) {
-        return Err(KernelError::Unauthorized(
-            "PKCE code_verifier length must be 43..=128 chars".to_owned(),
+pub(crate) fn normalize_optional_jkt(raw: Option<String>) -> Option<String> {
+    raw.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty())
+}
+
+/// Intersects requested space-separated scopes against `client.allowed_scopes` when non-empty (`F-12`).
+pub(crate) fn intersect_client_scopes(
+    requested_raw: &str,
+    allowed_scopes: &[String],
+) -> Result<String, KernelError> {
+    let mut requested: Vec<&str> = Vec::new();
+    for tok in requested_raw.split_whitespace() {
+        if !tok.is_empty() && !tok.ends_with(":*") && !requested.contains(&tok) {
+            requested.push(tok);
+        }
+    }
+    if allowed_scopes.is_empty() {
+        return Ok(if requested.is_empty() {
+            "openid".to_owned()
+        } else {
+            requested.join(" ")
+        });
+    }
+    if requested.is_empty() {
+        return Ok(allowed_scopes
+            .iter()
+            .filter(|s| !s.ends_with(":*"))
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(" "));
+    }
+    let effective: Vec<&str> = requested
+        .into_iter()
+        .filter(|req| scope_allowed_by_client(req, allowed_scopes))
+        .collect();
+    if effective.is_empty() {
+        return Err(KernelError::Forbidden(
+            "requested scopes are not permitted for this OAuth client".to_owned(),
         ));
     }
-    let computed = URL_SAFE_NO_PAD.encode(Sha256::digest(code_verifier.as_bytes()));
-    if !bool::from(
-        computed
-            .as_bytes()
-            .ct_eq(expected_challenge_s256.as_bytes()),
-    ) {
-        return Err(KernelError::Unauthorized(
-            "PKCE S256 verification failed".to_owned(),
-        ));
-    }
-    Ok(())
+    Ok(effective.join(" "))
 }
 
 fn validate_oauth21_pkce_params(
-    response_type: &str,
+    rt: &str,
     method: &str,
     challenge: &str,
 ) -> Result<(), KernelError> {
-    if response_type != "code" {
+    if rt != "code" {
         return Err(KernelError::unprocessable_code(
             "IMPLICIT_FLOW_FORBIDDEN",
             "OAuth 2.1 strictly requires response_type=code (implicit flow forbidden)",

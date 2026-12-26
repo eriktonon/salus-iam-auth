@@ -105,7 +105,7 @@ fn eval_lan_or_passkey(params: &Value, ctx: &CaveatEvalContext) -> bool {
             .filter_map(Value::as_str)
             .any(|cidr| ip_matches_cidr(ip, cidr));
     }
-    const DEFAULT_SOVEREIGN_LAN: [&str; 3] = ["192.168.100.0/24", "10.0.0.0/8", "127.0.0.0/8"];
+    const DEFAULT_SOVEREIGN_LAN: [&str; 3] = ["10.20.30.0/24", "10.0.0.0/8", "127.0.0.0/8"];
     DEFAULT_SOVEREIGN_LAN
         .iter()
         .any(|cidr| ip_matches_cidr(ip, cidr))

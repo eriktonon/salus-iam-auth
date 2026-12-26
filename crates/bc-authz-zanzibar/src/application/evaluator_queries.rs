@@ -1,13 +1,13 @@
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use kernel_types::{KernelError, TenantId, Zookie};
 use uuid::Uuid;
 
 use crate::application::evaluator::AuthzEngine;
-use crate::application::graph_walk::expand_userset_tree;
 use crate::domain::models::{
     BatchCheckItemInput, CaveatEvalContext, CheckInput, CheckVerdict, ConsistencyRequirement,
     ObjectRef, RelationTuple, SubjectRef, UsersetTreeNode,
 };
+use crate::domain::ports::AuthzRepository;
 
 impl AuthzEngine {
     /// Evaluates `1..=64` checks in a single call sharing schema and `Zookie` snapshot.
@@ -161,4 +161,53 @@ impl AuthzEngine {
             .list_tuples_for_subject(tenant_id, subject_type, subject_id, Utc::now())
             .await
     }
+}
+
+async fn expand_userset_tree(
+    repo: &dyn AuthzRepository,
+    tenant_id: TenantId,
+    object: &ObjectRef,
+    relation: &str,
+    now: DateTime<Utc>,
+    depth: u32,
+) -> Result<UsersetTreeNode, KernelError> {
+    if depth > 4 {
+        return Ok(UsersetTreeNode {
+            node_kind: "truncated".to_owned(),
+            label: format!("{}#{}", object.format_canonical(), relation),
+            direct_subjects: vec![],
+            children: vec![],
+        });
+    }
+    let tuples = repo
+        .list_tuples_for_object_relation(tenant_id, object, relation, now)
+        .await?;
+    let mut direct_subjects = Vec::new();
+    let mut children = Vec::new();
+    for t in tuples {
+        if t.subject.is_direct() {
+            direct_subjects.push(t.subject.format_canonical());
+        } else {
+            let sub_obj = ObjectRef {
+                object_type: t.subject.subject_type.clone(),
+                object_id: t.subject.subject_id.clone(),
+            };
+            let child = Box::pin(expand_userset_tree(
+                repo,
+                tenant_id,
+                &sub_obj,
+                &t.subject.subject_relation,
+                now,
+                depth + 1,
+            ))
+            .await?;
+            children.push(child);
+        }
+    }
+    Ok(UsersetTreeNode {
+        node_kind: if children.is_empty() { "leaf" } else { "union" }.to_owned(),
+        label: format!("{}#{}", object.format_canonical(), relation),
+        direct_subjects,
+        children,
+    })
 }

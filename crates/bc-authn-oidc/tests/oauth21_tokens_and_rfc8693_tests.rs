@@ -49,6 +49,8 @@ impl TenantOAuthContextPort for StubTenantOAuthCtx {
             access_token_ttl_seconds: 300,
             refresh_token_ttl_seconds: 7200,
             require_pqc_token_exchange: false,
+            require_dpop: false,
+            first_party_skip_consent: true,
         })
     }
 
@@ -79,9 +81,7 @@ impl TenantOAuthContextPort for StubTenantOAuthCtx {
             StandardJwksDocument {
                 keys: vec![vk.to_standard_oidc_jwk()],
             },
-            PqcJwksDocument {
-                keys: vec![vk.to_composite_jwk()],
-            },
+            PqcJwksDocument::from_verifying_keys(std::slice::from_ref(&vk)),
         ))
     }
 }
@@ -144,6 +144,7 @@ async fn oauth21_par_pkce_s256_refresh_family_kill_and_rfc8693_hybrid_pqc() {
                     nonce: None,
                     code_challenge: challenge_s256.clone(),
                     code_challenge_method: "plain".to_owned(),
+                    dpop_jkt: None,
                 },
                 now,
             )
@@ -166,6 +167,7 @@ async fn oauth21_par_pkce_s256_refresh_family_kill_and_rfc8693_hybrid_pqc() {
                 nonce: None,
                 code_challenge: challenge_s256,
                 code_challenge_method: "S256".to_owned(),
+                dpop_jkt: None,
             },
             now,
         )
@@ -189,6 +191,7 @@ async fn oauth21_par_pkce_s256_refresh_family_kill_and_rfc8693_hybrid_pqc() {
                 oidc_nonce: None,
                 code_challenge: None,
                 code_challenge_method: None,
+                dpop_jkt: None,
             },
             now,
         )

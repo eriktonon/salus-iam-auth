@@ -204,10 +204,11 @@ impl AuthzEngine {
         }
 
         let mut walk = GraphWalkSession::new(&*self.repo, tenant_id, schema, ctx, now);
-        let allowed = walk.eval_boxed(object, relation, subject, 1).await?;
+        let raw_allowed = walk.eval_boxed(object, relation, subject, 1).await?;
+        let allowed = raw_allowed && !walk.max_depth_exceeded && !walk.cycle_detected;
         let resolution_path = if allowed {
             ResolutionPath::RebacGraph
-        } else if walk.max_depth_exceeded {
+        } else if walk.max_depth_exceeded || walk.cycle_detected {
             ResolutionPath::DeniedMaxDepth
         } else if walk.caveat_denied {
             ResolutionPath::DeniedCaveat
@@ -215,7 +216,7 @@ impl AuthzEngine {
             ResolutionPath::RebacGraph
         };
 
-        if !walk.max_depth_exceeded {
+        if !walk.max_depth_exceeded && !walk.cycle_detected {
             self.cache.put(
                 tenant_id,
                 subject,

@@ -1,11 +1,10 @@
 use chrono::{DateTime, Duration, Utc};
 use kernel_types::{KernelError, PrincipalId, SessionId, TenantId};
 use sqlx::PgPool;
+use subtle::ConstantTimeEq;
 use uuid::Uuid;
 
-use crate::domain::oauth_models::{
-    RefreshRotationOutcome, RefreshTokenRecord, RotateRefreshInput, TokenFormat,
-};
+use crate::domain::oauth_models::{RefreshRotationOutcome, RefreshTokenRecord, RotateRefreshInput};
 
 #[derive(sqlx::FromRow)]
 struct PgRefreshRow {
@@ -18,6 +17,7 @@ struct PgRefreshRow {
     scope: String,
     amr: Vec<String>,
     rotation_generation: i32,
+    dpop_jkt: Option<String>,
     consumed_at: Option<DateTime<Utc>>,
     revoked_at: Option<DateTime<Utc>>,
     expires_at: DateTime<Utc>,
@@ -31,9 +31,9 @@ pub(crate) async fn pg_store_refresh(
         r#"
         INSERT INTO authn.refresh_tokens (
             id, tenant_id, principal_id, session_id, family_id, parent_token_id,
-            client_id, token_sha256, scope, amr, rotation_generation, expires_at
+            client_id, token_sha256, scope, amr, rotation_generation, dpop_jkt, expires_at
         )
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
         "#,
     )
     .bind(token.id)
@@ -47,6 +47,7 @@ pub(crate) async fn pg_store_refresh(
     .bind(&token.scope)
     .bind(&token.amr)
     .bind(token.rotation_generation)
+    .bind(&token.dpop_jkt)
     .bind(token.expires_at)
     .execute(pool)
     .await
@@ -66,7 +67,7 @@ pub(crate) async fn pg_rotate_refresh(
     let row = sqlx::query_as::<_, PgRefreshRow>(
         r#"
         SELECT id, tenant_id, principal_id, session_id, family_id, client_id,
-               scope, amr, rotation_generation, consumed_at, revoked_at, expires_at
+               scope, amr, rotation_generation, dpop_jkt, consumed_at, revoked_at, expires_at
         FROM authn.refresh_tokens
         WHERE tenant_id = $1 AND client_id = $2 AND token_sha256 = $3
         FOR UPDATE
@@ -123,14 +124,26 @@ pub(crate) async fn pg_rotate_refresh(
         return Ok(RefreshRotationOutcome::NotFoundOrExpired);
     }
 
+    if let Some(ref bound_jkt) = r.dpop_jkt {
+        let Some(ref presented) = input.presented_dpop_jkt else {
+            return Ok(RefreshRotationOutcome::DpopMismatch);
+        };
+        if !bool::from(bound_jkt.as_bytes().ct_eq(presented.as_bytes())) {
+            return Ok(RefreshRotationOutcome::DpopMismatch);
+        }
+    } else if input.require_dpop && input.presented_dpop_jkt.is_none() {
+        return Ok(RefreshRotationOutcome::DpopMismatch);
+    }
+
+    let next_dpop_jkt = r.dpop_jkt.or(input.presented_dpop_jkt);
     let next_exp = input.now + Duration::seconds(input.ttl_seconds);
     sqlx::query(
         r#"
         INSERT INTO authn.refresh_tokens (
             id, tenant_id, principal_id, session_id, family_id, parent_token_id,
-            client_id, token_sha256, scope, amr, rotation_generation, expires_at
+            client_id, token_sha256, scope, amr, rotation_generation, dpop_jkt, expires_at
         )
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
         "#,
     )
     .bind(input.new_token_id)
@@ -144,6 +157,7 @@ pub(crate) async fn pg_rotate_refresh(
     .bind(&r.scope)
     .bind(&r.amr)
     .bind(r.rotation_generation + 1)
+    .bind(&next_dpop_jkt)
     .bind(next_exp)
     .execute(&mut *tx)
     .await
@@ -175,85 +189,25 @@ pub(crate) async fn pg_rotate_refresh(
         scope: r.scope,
         amr: r.amr,
         rotation_generation: r.rotation_generation + 1,
+        dpop_jkt: next_dpop_jkt,
         expires_at: next_exp,
     }))
 }
 
-pub(crate) async fn pg_revoke_jti(
+pub(crate) async fn pg_revoke_refresh_by_hash(
     pool: &PgPool,
     tenant_id: TenantId,
-    jti: Uuid,
-    principal_id: Option<PrincipalId>,
-    format: TokenFormat,
-    reason: &str,
-    expires_at: DateTime<Utc>,
-) -> Result<(), KernelError> {
-    let fmt = match format {
-        TokenFormat::OidcEddsa => "oidc_eddsa",
-        _ => "hybrid_pqc_mldsa65",
-    };
-    sqlx::query(
-        r#"
-        INSERT INTO authn.revoked_hybrid_jtis (id, tenant_id, jti, principal_id, token_format, revoked_reason, expires_at)
-        VALUES ($1,$2,$3,$4,$5,$6,$7)
-        ON CONFLICT (tenant_id, jti) DO NOTHING
-        "#,
+    token_sha256: &str,
+    now: DateTime<Utc>,
+) -> Result<bool, KernelError> {
+    let res = sqlx::query(
+        "UPDATE authn.refresh_tokens SET revoked_at = $3, revoked_reason = 'rfc7009' WHERE tenant_id = $1 AND token_sha256 = $2 AND revoked_at IS NULL",
     )
-    .bind(Uuid::now_v7())
     .bind(tenant_id.into_uuid())
-    .bind(jti)
-    .bind(principal_id.map(PrincipalId::into_uuid))
-    .bind(fmt)
-    .bind(reason)
-    .bind(expires_at)
+    .bind(token_sha256)
+    .bind(now)
     .execute(pool)
     .await
-    .map_err(|e| KernelError::Internal(format!("revoke_jti: {e}")))?;
-    Ok(())
-}
-
-pub(crate) async fn pg_revoke_all_for_principal(
-    pool: &PgPool,
-    tenant_id: TenantId,
-    principal_id: PrincipalId,
-    reason: &str,
-) -> Result<u64, KernelError> {
-    let mut tx = pool
-        .begin()
-        .await
-        .map_err(|e| KernelError::Internal(format!("revoke_all tx: {e}")))?;
-    sqlx::query(
-        "UPDATE authn.principals SET status = 'offboarded', offboarded_at = NOW(), offboarded_reason = $3, tokens_valid_after = NOW() WHERE tenant_id = $1 AND id = $2",
-    )
-    .bind(tenant_id.into_uuid())
-    .bind(principal_id.into_uuid())
-    .bind(reason)
-    .execute(&mut *tx)
-    .await
-    .map_err(|e| KernelError::Internal(format!("offboard principal: {e}")))?;
-
-    let s_res = sqlx::query(
-        "UPDATE authn.sessions SET revoked_at = NOW(), revoked_reason = $3 WHERE tenant_id = $1 AND principal_id = $2 AND revoked_at IS NULL",
-    )
-    .bind(tenant_id.into_uuid())
-    .bind(principal_id.into_uuid())
-    .bind(reason)
-    .execute(&mut *tx)
-    .await
-    .map_err(|e| KernelError::Internal(format!("revoke sessions: {e}")))?;
-
-    let r_res = sqlx::query(
-        "UPDATE authn.refresh_tokens SET revoked_at = NOW(), revoked_reason = $3 WHERE tenant_id = $1 AND principal_id = $2 AND revoked_at IS NULL",
-    )
-    .bind(tenant_id.into_uuid())
-    .bind(principal_id.into_uuid())
-    .bind(reason)
-    .execute(&mut *tx)
-    .await
-    .map_err(|e| KernelError::Internal(format!("revoke refresh: {e}")))?;
-
-    tx.commit()
-        .await
-        .map_err(|e| KernelError::Internal(format!("offboard commit: {e}")))?;
-    Ok(s_res.rows_affected() + r_res.rows_affected())
+    .map_err(|e| KernelError::Internal(format!("revoke_refresh: {e}")))?;
+    Ok(res.rows_affected() > 0)
 }

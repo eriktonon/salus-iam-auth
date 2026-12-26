@@ -81,6 +81,14 @@ pub fn verify_tier1_device_attestation(
     now: DateTime<Utc>,
 ) -> Result<(), KernelError> {
     validate_enrolled_key(enrolled, tenant_id, now)?;
+    if !matches!(
+        enrolled.attestation_kind.as_str(),
+        "pqc_device_ed25519_mldsa65" | "pqc_device"
+    ) {
+        return Err(KernelError::Unauthorized(
+            "enrolled key attestation_kind does not match pqc_device proof".to_owned(),
+        ));
+    }
     if (now.timestamp() - timestamp_unix).abs() > 120 {
         return Err(KernelError::Unauthorized(
             "device attestation timestamp skew exceeded 120s".to_owned(),
@@ -115,6 +123,14 @@ pub fn verify_tier1_privacy_pass(
     now: DateTime<Utc>,
 ) -> Result<(), KernelError> {
     validate_enrolled_key(issuer_key, tenant_id, now)?;
+    if !matches!(
+        issuer_key.attestation_kind.as_str(),
+        "privacy_pass_rfc9578_issuer" | "privacy_pass_issuer"
+    ) {
+        return Err(KernelError::Unauthorized(
+            "enrolled key attestation_kind does not match privacy_pass_issuer proof".to_owned(),
+        ));
+    }
     let transcript =
         build_privacy_pass_transcript(tenant_id, &issuer_key.key_id, challenge_id, nonce_b64u);
     verify_enrolled_dual_signature(
@@ -189,6 +205,7 @@ fn verify_enrolled_dual_signature(
         key_id: enrolled.key_id.clone(),
         suite_id: SUITE_SIG_HYBRID.to_owned(),
         ed25519_pub,
+        composite_ed25519_pub: ed25519_pub,
         mldsa65_pub,
         status: SuiteStatus::Active,
         not_before: now,

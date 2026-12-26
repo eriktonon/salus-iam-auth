@@ -108,7 +108,7 @@ pub fn build_pqc_jwks(keys: &[SigningKeyMeta]) -> PqcJwksDocument {
             jwk
         })
         .collect();
-    PqcJwksDocument { keys: jwks }
+    PqcJwksDocument::from_composite_jwks(jwks)
 }
 
 /// Hashes confidential OAuth 2.1 client secrets via Argon2id PHC string (`19 MiB` fast S2S params).

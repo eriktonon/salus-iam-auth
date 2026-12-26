@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use chrono::Duration;
+use chrono::{DateTime, Duration, Utc};
 use kernel_types::KernelError;
 
 use crate::application::circuit_breaker::Tier2CircuitBreaker;
@@ -70,6 +70,22 @@ impl BotDefenseService {
             DefenseTier::Tier0Nonce
         }
     }
+
+    pub(crate) fn resolve_effective_tier(
+        &self,
+        risk_score: u8,
+        policy: &TenantRiskPolicy,
+        now: DateTime<Utc>,
+    ) -> DefenseTier {
+        let mut required_tier = self.select_tier(risk_score, policy);
+        if required_tier == DefenseTier::Tier2ExternalOpt
+            && !self.circuit_breaker.allow_call(now)
+            && policy.wan_outage_fallback == WanOutageFallback::FallbackToTier1
+        {
+            required_tier = DefenseTier::Tier1OfflineAttest;
+        }
+        required_tier
+    }
 }
 
 #[async_trait]
@@ -96,6 +112,8 @@ impl BotDefensePort for BotDefenseService {
             ));
         }
 
+        let required_tier = self.resolve_effective_tier(rate.computed_risk_score, &policy, ctx.now);
+
         if let Some(raw_ticket) = ctx.attestation_header.as_deref() {
             let ticket = self.hmac_auth.verify_attestation_ticket(
                 raw_ticket,
@@ -103,6 +121,12 @@ impl BotDefensePort for BotDefenseService {
                 ctx.action,
                 ctx.now,
             )?;
+            if ticket.verified_tier < required_tier {
+                return Ok(DefenseVerdict::RequireElevation {
+                    required_tier,
+                    risk_score: rate.computed_risk_score,
+                });
+            }
             let ip_hash = sha256_hex(&ctx.client_ip.to_string());
             let jti_hash = sha256_hex(&ticket.jti.to_string());
             let fresh = self
@@ -131,7 +155,6 @@ impl BotDefensePort for BotDefenseService {
             });
         }
 
-        let required_tier = self.select_tier(rate.computed_risk_score, &policy);
         if required_tier == DefenseTier::Tier0Nonce {
             Ok(DefenseVerdict::AllowTier0 {
                 risk_score: rate.computed_risk_score,
@@ -189,6 +212,7 @@ impl BotDefensePort for BotDefenseService {
             req.tenant_id,
             challenge_id,
             req.action,
+            required_tier,
             expires_at,
         )?;
 
