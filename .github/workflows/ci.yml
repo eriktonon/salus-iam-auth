@@ -133,7 +133,7 @@ jobs:
           docker build \
             --file Dockerfile \
             --target iam-server \
-            --build-arg VERSION=1.1.0 \
+            --build-arg VERSION=1.1.1 \
             --build-arg VCS_REF="${GITHUB_SHA}" \
             --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
             --tag salus-iam-auth/iam-server:ci \
@@ -144,7 +144,7 @@ jobs:
           docker build \
             --file Dockerfile \
             --target iam-worker \
-            --build-arg VERSION=1.1.0 \
+            --build-arg VERSION=1.1.1 \
             --build-arg VCS_REF="${GITHUB_SHA}" \
             --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
             --tag salus-iam-auth/iam-worker:ci \
