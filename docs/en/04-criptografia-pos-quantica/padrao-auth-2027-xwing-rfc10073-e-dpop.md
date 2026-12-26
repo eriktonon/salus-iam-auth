@@ -111,7 +111,7 @@ In **Profile 2**, the compact `~680 B` `at+jwt` carries the post-quantum **RFC 9
 ## 4. Browser Physics, COSE `-49` Passkeys, and Accessible Anti-Bot
 
 1. **The `4,096 B` Cookie Ceiling (`draft-ietf-httpbis-rfc6265bis-22`):**
-   Browsers drop cookies exceeding `4,096 B` across name, value, and attributes. Salus never serializes `ML-DSA-65` signatures (`4,412` Base64URL chars) into `Set-Cookie`; web sessions use the opaque 256-bit CSPRNG Phantom cookie `sovereign_iam_sid` (**`~135 B`** total). Same-origin BFF API endpoints enforce `SameSite=Strict`, whereas top-level OIDC SSO redirects operate compatibly with `rfc6265bis-22` `SameSite=Lax` navigation rules.
+   Browsers drop cookies exceeding `4,096 B` across name, value, and attributes. Salus never serializes `ML-DSA-65` signatures (`4,412` Base64URL chars) into `Set-Cookie`; web sessions use the opaque 256-bit CSPRNG Phantom cookie `sovereign_iam_sid` (**`~135 B`** total) with `HttpOnly; [Secure;] SameSite=Lax` (compatible with top-level OIDC SSO redirects under `rfc6265bis-22`, while Hosted UI form submissions validate HMAC-bound CSRF tokens).
 2. **Post-Quantum WebAuthn Passkeys via COSE `-49` (`crates/bc-authn-oidc/src/application/passkey_cose.rs`):**
    `decode_cose_passkey_pubkey` decodes both classical `OKP` `Ed25519` (`kty = 1`, `alg = -8`, `crv = 6`, `32 B`) and post-quantum `AKP` `ML-DSA-65` (`kty = 7`, `alg = -49`, canonical 10-byte CBOR header `a3 01 07 03 38 30 20 59 07 a0` followed by the `1,952 B` FIPS 204 public key), paired with atomic single-step TOTP anti-replay via `authn.principals.totp_last_used_step` (**RFC 6238 §5.2**).
 3. **WCAG 2.2 SC 3.3.8 AA Accessibility and Privacy Pass vs. Device Attestation:**

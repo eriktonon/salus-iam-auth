@@ -4,36 +4,37 @@ slug: "introducao-e-arquitetura"
 sidebar_position: 1
 category: "visao-geral"
 order: 1
-version: "1.0.0"
+version: "1.1.0"
 ---
 
 # Introduction and Architecture of Salus IAM Auth
 
-Salus IAM Auth (`v1.0.0`) is the headless IAM control plane in this repository. It issues identity (IdP) and decides authorization (PDP). Consumer products join as Relying Party (RP) and Policy Enforcement Point (PEP). Internal runtime names stay `sovereign-iam`: crates `iam-server` and `iam-worker`, cookie `sovereign_iam_sid`, and ports `:8460..8469`.
+Salus IAM Auth (`v1.1.0` — Auth 2027 Post-Quantum Reference) is the multi-tenant IAM control plane in this repository. It issues identity (IdP) and decides authorization (PDP). Consumer products join as Relying Party (RP) and Policy Enforcement Point (PEP). Internal runtime names remain `sovereign-iam`: binaries `iam-server`, `iam-worker`, and `salus` (`salus-cli`), cookie `sovereign_iam_sid`, and ports `:8460..8469`.
 
-`v1.0.0` does not serve a web console, Hosted Login UI, or `#/docs` portal. Operators and products talk to the API. Browser login, when a product needs a screen, goes through the consumer BFF. Invariants `AD-01..AD-10` are in [ARCHITECTURE-SPINE.md](../../../ARCHITECTURE-SPINE.md). Capabilities `CAP-01..CAP-08` are in [SPEC.md](../../../SPEC.md).
+In `v1.1.0`, `iam-server` embeds a **Zero-CDN WCAG 2.1 AA Hosted Login & Consent UI** (`/t/{slug}/login` and `/t/{slug}/consent`) and an **Interactive API Portal** (`GET /docs` and `GET /openapi.yaml`). Tenant, app, SCIM, and Zanzibar schema administration operates via REST/gRPC and `salus-cli` (an admin web SPA remains on the roadmap). Invariants `AD-01..AD-14` are in [ARCHITECTURE-SPINE.md](../../../ARCHITECTURE-SPINE.md). Capabilities `CAP-01..CAP-12` are in [SPEC.md](../../../SPEC.md).
 
 ## Workspace and crates
 
-The Cargo workspace has 15 members. CI requires zero `bc-X -> bc-Y` imports, zero `kernel-* -> bc-*` imports, and zero `sqlx` inside `iam-pqc-sdk`.
+The Cargo workspace has 16 members. CI enforces zero `bc-X -> bc-Y` imports, zero `kernel-* -> bc-*` imports, and zero `sqlx` inside `iam-pqc-sdk`.
 
 | Crate / binary | PostgreSQL schema | Role |
 | :--- | :--- | :--- |
 | `kernel-types` | none | Typed IDs, `Zookie`, `KernelError` |
-| `kernel-pqc` | none | FIPS 203/204/205, KATs, CBOM, TLS `X25519MLKEM768` |
+| `kernel-pqc` | none | FIPS 203/204/205, X-Wing, RFC 10073/9964/9864, pinned KATs, CBOM, TLS `X25519MLKEM768` |
 | `kernel-http-guard` | none | Anti-SSRF `PublicWanClient` and `SovereignLanClient` |
-| `kernel-vault` | none | PQC envelope and `HttpKvVaultAdapter` (Vault / OpenBao KV v2) |
+| `kernel-vault` | none | `MAL-BIND` v2 envelope, `HttpKvVaultAdapter`, and `LocalSealedVaultAdapter` (`0600`) |
 | `kernel-outbox` | `kernel` | CloudEvents outbox, DLQ, inbox |
 | `kernel-observability` | none | Tracing, probes, Prometheus metrics |
-| `iam-pqc-sdk` | none | Zero-DB offline verification |
-| `bc-tenants` | `tenants` | Bootstrap, tenants, apps, key rotation |
-| `bc-bot-defense` | `defense` | HMAC challenge, attestation, rate limit |
-| `bc-authn-oidc` | `authn` | Argon2id, Passkeys, OAuth 2.1, Split-Token |
+| `iam-pqc-sdk` | none | Zero-DB offline verification (`Ed25519`, RFC 10073, `AKP`, hybrid, and `DPoP`) |
+| `bc-tenants` | `tenants` | Bootstrap, tenants, apps (`require_dpop`, `first_party_skip_consent`), key rotation |
+| `bc-bot-defense` | `defense` | Tier-bound HMAC challenge, attestation, rate limit |
+| `bc-authn-oidc` | `authn` | Argon2id, COSE `-8`/`-49` Passkeys, atomic TOTP, Hosted UI, OAuth 2.1 + `DPoP` |
 | `bc-federation-scim` | `federation` | Upstream IdPs, SCIM 2.0, anti-auto-merge |
 | `bc-authz-zanzibar` | `authz` | Schema DSL, tuples, Check, Zookie |
 | `bc-audit-worm` | `audit` | SHA3-256 chain and SLH-DSA anchors |
-| `iam-server` | via `bc-*` | Listeners `:8460`, `:8461`, `:8462` |
+| `iam-server` | via `bc-*` | Listeners `:8460` (REST/OIDC/Hosted UI/`/docs`), `:8461`, `:8462` |
 | `iam-worker` | via `kernel` / `bc-*` | Outbox and WORM anchors, no host port |
+| `salus-cli` (`salus`) | via HTTP / SDK | `< 60 s` quickstart, `bootstrap apply`, `dpop proof`, `token exchange`, `verify`, `kat-bench` |
 
 ## Listeners and ports
 
@@ -41,7 +42,7 @@ The Cargo workspace has 15 members. CI requires zero `bc-X -> bc-Y` imports, zer
 
 | Bind | Role |
 | :--- | :--- |
-| `:8460` | REST, OIDC Discovery, OAuth 2.1, Passkeys, SCIM 2.0, AuthZ REST, `/health`, `/ready` |
+| `:8460` | REST, OIDC Discovery, OAuth 2.1, Hosted Login & Consent UI, `/docs` Portal, `/openapi.yaml`, Passkeys, SCIM 2.0, AuthZ REST, `/health`, `/ready` |
 | `:8461` | HTTP/2 gRPC `sovereign.iam.authz.v1.AuthzService` |
 | `127.0.0.1:8462` | Loopback `/metrics`, `/health`, `/ready` |
 
@@ -61,9 +62,9 @@ Code pools: `iam-server` opens at most 20 connections; `iam-worker` opens at mos
 
 ## Persistence and boundaries
 
-Schemas `kernel`, `tenants`, `defense`, `authn`, `federation`, `authz` and `audit` hold 26 tables (`V1..V8`). There is no cross-schema FK or `JOIN`. Cross-context references use application-validated UUIDs. Intra-schema child tables use composite FK `(tenant_id, parent_id)`.
+Schemas `kernel`, `tenants`, `defense`, `authn`, `federation`, `authz`, and `audit` hold 27 tables (`V1..V9`). There is no cross-schema FK or `JOIN`. Cross-context references use application-validated UUIDs. Intra-schema child tables use composite FK `(tenant_id, parent_id)`.
 
-KATs run at `iam-server` and `iam-worker` boot through `kernel_pqc::verify_nist_kats()`. Failure aborts the process before sockets open. `/health` returns `pqc_kat_verified`. The self-test is an internal roundtrip, not an ACVP vector. Detail: [kats-cbom-suites-e-health](../04-criptografia-pos-quantica/kats-cbom-suites-e-health.md).
+Deterministic KATs (pinned `SHA3-256` digests, zero OS-random calls) run at `iam-server` and `iam-worker` boot through `kernel_pqc::verify_nist_kats()`. Failure aborts the process before sockets open. `/health` returns `pqc_kat_verified`. Detail: [kats-cbom-suites-e-health](../04-criptografia-pos-quantica/kats-cbom-suites-e-health.md).
 
 ## TLS on the local template
 
@@ -81,16 +82,18 @@ curl -fsS http://127.0.0.1:8460/t/acme-root/.well-known/jwks.json | jq .
 curl -fsS http://127.0.0.1:8460/t/acme-root/.well-known/pqc-jwks.json | jq .
 ```
 
-Discovery for an unknown slug returns `404`. Classic JWKS: `kty=OKP`, `crv=Ed25519`, `alg=EdDSA`. PQC JWKS: `kty=PQC-COMPOSITE`, `alg=Ed25519+ML-DSA-65`.
+Discovery for an unknown slug returns `404`. Classic JWKS: `kty=OKP`, `crv=Ed25519`, `alg=Ed25519`/`EdDSA`. PQC JWKS: `akp_keys` (RFC 9964 `kty=AKP` for `ML-DSA-65` and RFC 10073 `MLDSA65-Ed25519-SHA512`) and `keys` (`kty=PQC-COMPOSITE`).
 
-## Split-Token in one line per channel
+## Split-Token and `< 8 KB` `DPoP` in one line per channel
 
-An `ML-DSA-65` signature is 3309 bytes. An HTTP cookie ceiling is 4096 bytes. RFC 7519 JWT has 3 parts. Salus therefore issues a Phantom cookie for browser/BFF, an `EdDSA` JWT for classic RP, and a 4-part token for S2S. See [split-token-phantom-eddsa-hibrido](../04-criptografia-pos-quantica/split-token-phantom-eddsa-hibrido.md).
+An `ML-DSA-65` signature is 3,309 bytes. HTTP cookies have a 4,096-byte ceiling and L7 proxies enforce an 8,192-byte HTTP header budget. Salus therefore issues a Phantom cookie (`SameSite=Lax`) for browser/Hosted UI, a 3-part `Ed25519`/`EdDSA` JWS for classic RPs, and 3-part post-quantum JWS tokens (**RFC 10073** / **`AKP`**) + `< 8 KB` **RFC 9449 `DPoP`** proofs for S2S. See [split-token-phantom-eddsa-hibrido](../04-criptografia-pos-quantica/split-token-phantom-eddsa-hibrido.md).
 
 ## Where to read next
 
 | Topic | Guide or file |
 | :--- | :--- |
+| Plug Salus in 5 minutes (Node.js, Python, Go, Rust) | [plugar-salus-em-5-minutos-nodejs-python-go-rust](../05-integracao-de-produtos/plugar-salus-em-5-minutos-nodejs-python-go-rust.md) |
+| Practical API payloads & error troubleshooting | [referencia-pratica-api-payloads-e-erros](../06-referencia-api-e-seguranca/referencia-pratica-api-payloads-e-erros.md) |
 | Minimum contract for a new product | [salus-engine-iam-central-para-produtos-novos](salus-engine-iam-central-para-produtos-novos.md) |
 | Compose bring-up | [instalacao-docker-compose-e-variaveis](../02-operacao-e-deploy/instalacao-docker-compose-e-variaveis.md) |
 | Login, OAuth, Passkeys, SCIM | category `autenticacao-oauth-e-diretorio` |

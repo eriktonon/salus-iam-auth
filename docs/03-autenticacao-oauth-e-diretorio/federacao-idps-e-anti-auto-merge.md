@@ -4,7 +4,7 @@ slug: "federacao-idps-e-anti-auto-merge"
 sidebar_position: 6
 category: "autenticacao-oauth-e-diretorio"
 order: 6
-version: "1.0.0"
+version: "1.1.0"
 ---
 
 # Federação de IdPs e anti-auto-merge

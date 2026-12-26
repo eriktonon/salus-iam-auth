@@ -4,16 +4,14 @@ slug: "kats-cbom-suites-e-health"
 sidebar_position: 1
 category: "criptografia-pos-quantica"
 order: 1
-version: "1.0.0"
+version: "1.1.0"
 ---
 
 # KATs, CBOM, suites and health
 
-`iam-server` and `iam-worker` call `kernel_pqc::verify_nist_kats()` before opening a listener. Failure aborts boot. The report marks FIPS 203 (`ML-KEM-768/1024`), FIPS 204 (`ML-DSA-65`), FIPS 205 (`SLH-DSA-SHAKE-128f`), hybrid envelope and TLS `X25519MLKEM768`.
+`iam-server` and `iam-worker` call `kernel_pqc::verify_nist_kats()` before opening any TCP listener. Failure aborts startup. In `v1.1.0`, these self-tests run with **zero OS-random calls**, comparing FIPS 203 (`ML-KEM-768` including `FO` implicit rejection and `ML-KEM-1024`), **CFRG X-Wing**, FIPS 204 (`ML-DSA-65` via `fips204 0.5.2`), **RFC 10073** (`MLDSA65-Ed25519-SHA512`), and FIPS 205 (`SLH-DSA-SHAKE-128f`) against pinned `SHA3-256` Known-Answer Digests in `kat_vectors.rs` (plus negative fault injection). External NIST ACVP JSON file ingestion remains on the [roadmap](../02-operacao-e-deploy/roadmap-limites-e-features.md).
 
-These self-tests are internal roundtrips with fixed seeds and fault injection (`CorruptMlKem768Ciphertext`, `CorruptMlDsa65Signature`, `CorruptSlhDsaSignature`). They are not published ACVP/NIST vectors. The function name in code remains `verify_nist_kats`. That limit is on the [roadmap](../02-operacao-e-deploy/roadmap-limites-e-features.md).
-
-`IAM_PQC_STRICT_KAT` appears in `.env.example` as `true`. No `.rs` file reads that variable. Boot always runs `verify_nist_kats()`.
+`IAM_PQC_STRICT_KAT=true` remains in `.env.example` as a declarative preflight invariant; the binary always executes `verify_nist_kats()` fail-closed.
 
 ## `/health`
 
@@ -24,14 +22,16 @@ curl -fsS http://127.0.0.1:8462/health | jq .
 
 Fields: `status`, `service` (`sovereign-iam`), `version`, `pqc_kat_verified`, `active_suites`.
 
-Suites announced on health:
+Suites announced in `active_suites`:
 
-- `X25519MLKEM768`
+- `X25519MLKEM768` *(included only when `IAM_TLS_ENABLED=true`)*
 - `X25519+ML-KEM-768+AES-256-GCM`
+- `X-Wing-Draft11+AES-256-GCM` (CFRG X-Wing + `MAL-BIND` v2)
 - `Ed25519+ML-DSA-65`
+- `MLDSA65-Ed25519-SHA512` (RFC 10073)
 - `SLH-DSA-SHAKE-128f`
 
-`/health` lists `X25519MLKEM768` even with `IAM_TLS_ENABLED=false`. The list describes compiled suites and the provider KAT result. It does not describe socket transport. With TLS off, `:8460` stays HTTP.
+When `IAM_TLS_ENABLED=false`, `/health` omits `X25519MLKEM768` from `active_suites` and `GET /api/v1/pqc/posture` reports `"tls_group": "disabled"`, accurately reflecting socket transport.
 
 A false KAT makes `/health` return `503`. Compose healthcheck requires `pqc_kat_verified: true` and `status: ok`.
 

@@ -4,12 +4,12 @@ slug: "instalacao-docker-compose-e-variaveis"
 sidebar_position: 1
 category: "operacao-e-deploy"
 order: 1
-version: "1.0.0"
+version: "1.1.0"
 ---
 
 # Docker Compose installation and environment variables
 
-This guide starts the stack in [docker-compose.yml](../../../docker-compose.yml). The documented runtime is Docker Compose. The local template uses HTTP on `:8460` because `.env.example` sets `IAM_TLS_ENABLED=false`. Kubernetes manifests and systemd units are not in this repository. See [roadmap](roadmap-limites-e-features.md).
+This guide starts the enterprise stack in [docker-compose.yml](../../../docker-compose.yml) (for `< 60 s` standalone evaluation without an external Vault using `IAM_VAULT_MODE=local_sealed_file`, see [quickstart-60s-salus-cli-e-hosted-login](quickstart-60s-salus-cli-e-hosted-login.md)). The local template uses HTTP on `:8460` because `.env.example` sets `IAM_TLS_ENABLED=false`. Kubernetes manifests and systemd units are not in this repository. See [roadmap](roadmap-limites-e-features.md).
 
 Prerequisites and bootstrap also live in [README.md](../../../README.md). Day-2: [docs/runbook-sre.md](../runbook-sre.md). Container hardening: [hardening-container-preflight-e-dockerfile](hardening-container-preflight-e-dockerfile.md).
 
@@ -45,52 +45,52 @@ sed -i \
 chmod 0600 .env
 ```
 
-`docker-compose.yml` aborts if `POSTGRES_PASSWORD`, `IAM_VAULT_TOKEN`, `IAM_PQC_MASTER_SEED_HEX`, `IAM_BOOTSTRAP_SETUP_TOKEN` or `IAM_BOT_DEFENSE_HMAC_SECRET` is empty (`${VAR:?}`). `deploy/preflight-check.sh` blocks leftover `CHANGE_ME_*` with code `73`.
+`docker-compose.yml` aborts if `POSTGRES_PASSWORD`, `IAM_PQC_MASTER_SEED_HEX`, `IAM_BOOTSTRAP_SETUP_TOKEN`, or `IAM_BOT_DEFENSE_HMAC_SECRET` is empty (`${VAR:?}`); `IAM_VAULT_TOKEN` is required when `IAM_VAULT_MODE=http_kv_v2` and optional when `IAM_VAULT_MODE=local_sealed_file`. `deploy/preflight-check.sh` blocks leftover `CHANGE_ME_*` with code `73`.
 
 `IAM_PQC_MASTER_SEED_HEX` needs at least 64 bytes (128 hex chars). `IAM_BOT_DEFENSE_HMAC_SECRET` needs at least 32 bytes, or 64 hex chars.
 
-## 2. Variables the runtime reads
+## 2. Runtime Configuration Variables (`iam-server` and `iam-worker`)
 
-These keys are read in `bins/iam-server/src/config.rs` or `bins/iam-worker/src/config.rs`:
+These variables are read directly by `bins/iam-server/src/config.rs` and `bins/iam-worker/src/config.rs`:
 
-| Variable | Template | Process effect |
+| Variable | Template / Default | Process effect |
 | :--- | :--- | :--- |
-| `IAM_ENV` | `production` | `production`/`prod` requires seed, HMAC and bootstrap token |
-| `IAM_TLS_ENABLED` | `false` | `false` serves HTTP on `:8460` and `:8461`. `true` requires cert and key |
-| `IAM_TLS_CERT_PATH` / `IAM_TLS_KEY_PATH` | in-container paths | Read only when TLS is on |
-| `IAM_ISSUER_BASE_URL` | `https://localhost:8460` | Goes into `iss` and Discovery. Set the public URL |
-| `IAM_HTTPS_BIND_ADDR` / `IAM_GRPC_BIND_ADDR` / `IAM_METRICS_BIND_ADDR` | `0.0.0.0:8460`, `0.0.0.0:8461`, `0.0.0.0:8462` | Internal binds. Host metrics stay on `127.0.0.1` |
-| `DATABASE_URL` / `IAM_DATABASE_URL` | built by Compose | Missing URL with `IAM_ENV=production` aborts |
-| `IAM_PQC_MASTER_SEED_HEX` | placeholder | Envelope seed. No rotation API |
-| `IAM_PQC_MASTER_SEED_FILE` | absent from template | File alternative to the hex seed |
-| `IAM_VAULT_URL` / `IAM_VAULT_TOKEN` / `IAM_VAULT_KEK_MOUNT` / `IAM_VAULT_TIMEOUT_MS` | lab URL | HTTP KV v2. Without URL+token the store falls back to memory |
-| `IAM_BOOTSTRAP_SETUP_TOKEN` | placeholder | Authorizes `POST /api/v1/bootstrap` |
-| `IAM_BOT_DEFENSE_HMAC_SECRET` | placeholder | Signs Tier 0 challenges |
-| `IAM_TRUST_PROXY_HEADERS` / `IAM_TRUSTED_PROXIES` | `false` / loopback | Only then reads `X-Forwarded-For` / `X-Real-Ip` |
-| `IAM_CONTROL_PLANE_AUDIENCE` | `sovereign-iam-api` | Control-plane audience |
-| `IAM_WEBAUTHN_RP_ID` / `IAM_WEBAUTHN_ORIGIN` | `localhost` / `https://localhost:8460` | Passkey ceremony. Absent from `.env.example`; code defaults apply |
-| `IAM_OUTBOX_POLL_INTERVAL_MS` / `IAM_OUTBOX_BATCH_SIZE` | `500` / `32` | Worker tick and batch |
-| `IAM_WORKER_HEALTH_PORT` | `8462` | Worker probe bind |
+| `IAM_ENV` | `production` | `production`/`prod` enforces `DATABASE_URL`, master seed, HMAC, and bootstrap token (`quickstart` defaults to `local_sealed_file`) |
+| `IAM_VAULT_MODE` / `IAM_LOCAL_VAULT_DIR` | `http_kv_v2` / `/tmp/salus-sealed-vault` | `http_kv_v2` (`HttpKvVaultAdapter` against Vault/OpenBao KV v2) or `local_sealed_file` (`0700`/`0600` standalone `LocalSealedVaultAdapter` under `ENVELOPE_VERSION_V2`) |
+| `IAM_VAULT_URL` / `IAM_VAULT_TOKEN` / `IAM_VAULT_KEK_MOUNT` / `IAM_VAULT_CA_CERT_PATH` / `IAM_VAULT_TIMEOUT_MS` | vault URL / `1500` ms | HTTP KV v2 Vault endpoint and timeout (required when `IAM_VAULT_MODE=http_kv_v2`) |
+| `IAM_TLS_ENABLED` / `IAM_TLS_CERT_PATH` / `IAM_TLS_KEY_PATH` | `false` / in-container paths | `false` serves HTTP on `:8460` and `:8461`. `true` activates TLS 1.3 `X25519MLKEM768` |
+| `IAM_ISSUER_BASE_URL` | `https://localhost:8460` | Emitted in `iss`, Discovery, and enables cookie `Secure` flag when starting with `https://` |
+| `IAM_HTTPS_BIND_ADDR` / `IAM_GRPC_BIND_ADDR` / `IAM_METRICS_BIND_ADDR` | `0.0.0.0:8460`, `0.0.0.0:8461`, `0.0.0.0:8462` | Internal binds. On the host, `:8462` and `:8469` bind strictly to `127.0.0.1` |
+| `DATABASE_URL` / `IAM_DATABASE_URL` | built by Compose | PostgreSQL 16 connection string |
+| `IAM_SERVER_DB_MAX_CONNS` / `IAM_SERVER_DB_MIN_CONNS` | `20` / `2` | `PgPoolOptions` connection limits on `iam-server` (`1..=100`) |
+| `IAM_WORKER_DB_MAX_CONNS` / `IAM_WORKER_DB_MIN_CONNS` | `8` / `1` | `PgPoolOptions` connection limits on `iam-worker` (`1..=32`) |
+| `IAM_DB_ACQUIRE_TIMEOUT_MS` / `IAM_DB_IDLE_TIMEOUT_SECS` | `1500` / `300` | SQLx pool acquire and idle timeouts |
+| `IAM_ARGON2_MAX_CONCURRENT` / `IAM_ARGON2_ACQUIRE_TIMEOUT_MS` | `8` / `250` | Argon2id semaphore bulkhead (queue wait `> 250 ms` returns `429 RATE_LIMITED`) |
+| `IAM_ARGON2_MEMORY_KIB` / `IAM_ARGON2_ITERATIONS` / `IAM_ARGON2_PARALLELISM` | `65536` / `3` / `1` | Argon2id parameters (`19456..=65536 KiB`, `512 MiB` ceiling across 8 slots) |
+| `IAM_PQC_MASTER_SEED_HEX` / `IAM_PQC_MASTER_SEED_FILE` | placeholder (`>= 128` hex) | Master seed for deterministic KEK and `SLH-DSA` WORM key derivation |
+| `IAM_BOOTSTRAP_SETUP_TOKEN` | placeholder | Authorizes `POST /api/v1/bootstrap` (`X-Bootstrap-Token`) |
+| `IAM_BOT_DEFENSE_HMAC_SECRET` / `IAM_BOT_TIER0_RPS_LIMIT` / `IAM_BOT_TIER2_TIMEOUT_MS` | placeholder / `30` / `1500` | HMAC key, Tier-0 RPS ceiling, and Tier-2 outbound verifier timeout |
+| `IAM_LAN_ALLOWLIST_CIDR` | `10.20.30.0/24` | Subnets allowed by `SovereignLanClient` |
+| `IAM_TRUST_PROXY_HEADERS` / `IAM_TRUSTED_PROXIES` | `false` / `127.0.0.1/32,::1/128` | Parses `X-Forwarded-For` / `X-Real-Ip` only when peer matches `IAM_TRUSTED_PROXIES` |
+| `IAM_CONTROL_PLANE_AUDIENCE` | `sovereign-iam-api` | Audience required on administrative control-plane endpoints |
+| `IAM_WEBAUTHN_RP_ID` / `IAM_WEBAUTHN_ORIGIN` | `localhost` / `https://localhost:8460` | Relying Party ID and Origin validated during WebAuthn Passkey ceremonies |
+| `IAM_OUTBOX_POLL_INTERVAL_MS` / `IAM_OUTBOX_BATCH_SIZE` | `500` / `32` | `iam-worker` Transactional Outbox poll interval and batch size |
+| `IAM_WORM_ANCHOR_INTERVAL_SECS` / `IAM_WORM_ANCHOR_BATCH_EVENTS` | `60` / `1000` | Cadence and maximum batch size for `SLH-DSA-SHAKE-128f` WORM anchors in `iam-worker` |
+| `IAM_WORKER_HEALTH_PORT` | `8462` | Internal HTTP probe bind port for `iam-worker` |
 
-Template `.env.example` sets `IAM_VAULT_URL=https://10.20.30.10:8200`. Point it at the environment vault. Public docs use `https://iam.example.internal:8460`.
+Template `.env.example` sets `IAM_VAULT_URL=https://10.20.30.10:8200`. Point it at your environment's vault (or switch to `IAM_VAULT_MODE=local_sealed_file` for standalone single-host deployments).
 
-## 3. Template variables with no Rust reader
+## 3. Declarative Preflight Constants and Roadmap-Reserved Variables
 
-Compose injects these keys. No `.rs` file reads them. The process uses internal constants.
+Only six keys in `.env.example` act as declarative preflight guards or reserved roadmap placeholders:
 
-| Variable | What the code actually does |
+| Variable | Behavior in `v1.1.0` |
 | :--- | :--- |
-| `IAM_PQC_STRICT_KAT` | Boot always calls `verify_nist_kats()` |
-| `IAM_TLS_HYBRID_GROUP` / `IAM_TLS_MIN_VERSION` | TLS uses the flag and certificate paths |
-| `IAM_WORM_S3_ENDPOINT` / `IAM_WORM_BUCKET` | Anchors persist in `audit.worm_anchors` |
-| `IAM_WORM_ANCHOR_INTERVAL_SECS` / `IAM_WORM_ANCHOR_BATCH_EVENTS` | Worker anchors every tick (`poll_interval_ms`) with internal batch `256` |
-| `IAM_WAZUH_SYSLOG_ENDPOINT` | No syslog export in the current worker |
-| `IAM_ARGON2_*` | `Argon2Bulkhead::production_default()` (8 slots, 64 MiB, 250 ms) |
-| `IAM_SERVER_DB_MAX_CONNS` / `IAM_WORKER_DB_MAX_CONNS` | `main.rs` fixes pools at 20 and 8 |
-| `IAM_LAN_ALLOWLIST_CIDR` | Composition root starts `SovereignLanClient` with an empty allowlist |
-| `IAM_BOT_TIER0_RPS_LIMIT` / `IAM_BOT_TIER2_TIMEOUT_MS` | Risk policy comes from the `defense` repository |
+| `IAM_PQC_STRICT_KAT` | Deterministic `SHA3-256` KATs (`verify_nist_kats()`) always execute fail-closed at startup before socket bind. |
+| `IAM_TLS_HYBRID_GROUP` / `IAM_TLS_MIN_VERSION` | Checked by `deploy/preflight-check.sh`; the `rustls` provider enforces TLS 1.3 and prioritizes `X25519MLKEM768` in code. |
+| `IAM_WORM_S3_ENDPOINT` / `IAM_WORM_BUCKET` / `IAM_WAZUH_SYSLOG_ENDPOINT` | Reserved for external replication (roadmap); WORM anchors persist in PostgreSQL `audit.worm_anchors`. |
 
-Full gap list: [roadmap](roadmap-limites-e-features.md).
+Full inventory of open limits: [roadmap](roadmap-limites-e-features.md).
 
 ## 4. Preflight and start
 

@@ -4,7 +4,7 @@ slug: "worm-hash-chain-e-slh-dsa"
 sidebar_position: 4
 category: "criptografia-pos-quantica"
 order: 4
-version: "1.0.0"
+version: "1.1.0"
 ---
 
 # WORM, hash chain and SLH-DSA
@@ -15,9 +15,7 @@ Read and forensic verification: [verificacao-forense-ancoras-worm](verificacao-f
 
 ## What persists today
 
-The worker writes anchors through `PgAuditLedgerRepository` in production. On every tick (`IAM_OUTBOX_POLL_INTERVAL_MS`, default 500 ms) the worker drains the outbox and calls `anchor_pending_batches(256)`.
-
-`IAM_WORM_ANCHOR_INTERVAL_SECS` and `IAM_WORM_ANCHOR_BATCH_EVENTS` appear in the template. No `.rs` file reads them. Real cadence is the worker tick.
+The worker writes anchors through `PgAuditLedgerRepository` in production. On every tick (`IAM_OUTBOX_POLL_INTERVAL_MS`, default 500 ms) the worker drains the outbox (`IAM_OUTBOX_BATCH_SIZE`, default 32), and on every `IAM_WORM_ANCHOR_INTERVAL_SECS` interval (default 60 s) it seals batches of up to `IAM_WORM_ANCHOR_BATCH_EVENTS` (default 1000) in `bins/iam-worker/src/main.rs`.
 
 Authenticated read:
 
@@ -68,4 +66,4 @@ ROLLBACK;
 
 `V8` roles: server and worker get `SELECT, INSERT` on `audit.events`. Only the worker gets `INSERT` on `audit.worm_anchors`. Nobody gets `UPDATE`/`DELETE` on those tables.
 
-Database backup includes schema `audit`. Restore stays manual. See [backup-restore-upgrade-e-rotacao](../02-operacao-e-deploy/backup-restore-upgrade-e-rotacao.md).
+Database backup includes schema `audit` and `scripts/db-restore.sh` asserts all 4 active WORM triggers post-restore. See [backup-restore-upgrade-e-rotacao](../02-operacao-e-deploy/backup-restore-upgrade-e-rotacao.md).

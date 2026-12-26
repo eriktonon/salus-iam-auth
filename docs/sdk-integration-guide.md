@@ -1,8 +1,12 @@
-# Guia de Integração SDK e OIDC: Salus IAM Auth (runtime Sovereign IAM)
+# Guia de Integração SDK e OIDC: Salus IAM Auth (`v1.1.0` — Auth 2027)
 
-Este guia apresenta quatro receitas reproduzíveis para acoplar aplicações web/mobile, Relying Parties OIDC padrão (GitLab, Grafana, Kubernetes), microsserviços Rust/agentes de IA e provedores de identidade externos à API **Salus IAM Auth** (runtime **Sovereign IAM**, `:8460` HTTPS REST/OIDC/SCIM e `:8461` HTTP/2 gRPC AuthZ). Consumidores como Aegis e Wally West operam como Relying Party + PEP; ver [salus-consumer-contract.md](contracts/salus-consumer-contract.md).
+Este guia apresenta quatro receitas reproduzíveis para acoplar aplicações web/mobile, Relying Parties OIDC padrão (GitLab, Grafana, Kubernetes), microsserviços poliglotas (Rust, Go, Node.js, Python) / agentes de IA e provedores de identidade externos à API **Salus IAM Auth** (`v1.1.0`, runtime **Sovereign IAM**, `:8460` REST/OIDC/Hosted UI/SCIM e `:8461` HTTP/2 gRPC AuthZ). Consumidores como Lastro, Wally West e Aegis operam como Relying Party + PEP; ver [salus-consumer-contract.md](contracts/salus-consumer-contract.md).
 
-> **Contratos de Referência:** [sovereign-iam-api-contract.md](contracts/sovereign-iam-api-contract.md) · [openapi-v1.yaml](contracts/openapi-v1.yaml) · [authz-v1.proto](contracts/authz-v1.proto) · [crates/iam-pqc-sdk](../crates/iam-pqc-sdk/src/lib.rs)
+> **Atalhos Rápidos para Desenvolvedores (`v1.1.0`):**
+> - **Cookbook Plug-and-Play em 5 Minutos (Node.js, Python, Go e Rust):** [plugar-salus-em-5-minutos-nodejs-python-go-rust.md](05-integracao-de-produtos/plugar-salus-em-5-minutos-nodejs-python-go-rust.md)
+> - **Referência Prática de Payloads, `curl` e Diagnóstico de Erros:** [referencia-pratica-api-payloads-e-erros.md](06-referencia-api-e-seguranca/referencia-pratica-api-payloads-e-erros.md)
+> - **Portal Interativo Integrado (Zero-CDN HTML5):** `GET http://127.0.0.1:8460/docs` · OpenAPI 3.1 ao vivo: `GET http://127.0.0.1:8460/openapi.yaml` (alias `/api/v1/openapi.yaml`)
+> - **Contratos Formais:** [sovereign-iam-api-contract.md](contracts/sovereign-iam-api-contract.md) · [openapi-v1.yaml](contracts/openapi-v1.yaml) · [authz-v1.proto](contracts/authz-v1.proto) · [crates/iam-pqc-sdk](../crates/iam-pqc-sdk/src/lib.rs)
 
 ---
 
@@ -10,26 +14,40 @@ Este guia apresenta quatro receitas reproduzíveis para acoplar aplicações web
 
 | Perfil do Consumidor | Formato de Credencial | Verificação | Autorização Recomendada | Receita |
 |---|---|---|---|---|
-| **Web SPA / Mobile + BFF** | Cookie opaco Phantom `256-bit` (`sovereign_iam_sid`, `~135 B`) + OAuth 2.1 PAR/PKCE `S256` | Sessão no BFF (`/authn/me` ou `/oauth2/introspect`) | REST `/authz/check` ou tradução BFF -> S2S | [Receita 1](#receita-1-web-spa-e-bff-com-phantom-cookie-e-oidc-pkce-s256) |
-| **Relying Party OIDC Padrão** (GitLab, Grafana, K8s, ArgoCD) | JWT RFC 7519 de **3 partes** `EdDSA` (`~620 B`) | `GET /t/{slug}/.well-known/jwks.json` (`OKP` `Ed25519`) | Claims `scope` / `direct_roles` OIDC padrão | [Receita 2](#receita-2-relying-parties-oidc-padrao-e-federacao-corporativa) |
-| **Microsserviço S2S / Runner / Agente IA** | Token Composto PQC de **4 partes** `Ed25519+ML-DSA-65` (`~5,2 KB`, RFC 8693) | Offline Zero-DB (`< 0,25 ms`) via `iam-pqc-sdk` + `/.well-known/pqc-jwks.json` | gRPC `:8461` `AuthzService/Check` com `Zookie` (`< 2 ms`) | [Receita 3](#receita-3-microsservico-rust-e-agente-ia-com-rfc-8693-iam-pqc-sdk-e-zanzibar-zookie) |
-| **Formulários Públicos** (Login, Signup, Recovery) | Ticket single-use `X-Bot-Attestation` (`TTL <= 120 s`) | `BotDefensePort` Server-Side pré-PG16 (`< 0,3 ms`) | Tiers 0 / 1 (LAN Offline WCAG 2.1 AA) / 2 (WAN opcional) | [Receita 4](#receita-4-protegendo-login-e-registro-com-botdefenseport-tiers-0-1-e-2) |
+| **Web SPA / Mobile + Hosted Login ou BFF** | Cookie opaco Phantom `256-bit` (`sovereign_iam_sid`, `~135 B`, `SameSite=Lax`) + Hosted Login `/t/{slug}/login` & `/consent` + OAuth 2.1 PAR/PKCE `S256` | Sessão no BFF + `/oauth2/userinfo` (ou `/authn/me`) | REST `/authz/check` ou tradução BFF -> S2S | [Receita 1](#receita-1-web-spa-hosted-login-e-bff-com-phantom-cookie-e-oidc-pkce-s256) |
+| **Relying Party OIDC Padrão** (GitLab, Grafana, K8s, Lastro Web) | JWS de **3 partes** `Ed25519` (RFC 9864) / `EdDSA` (`typ: "at+jwt"`, `~640 B`) | `GET /t/{slug}/.well-known/jwks.json` (`OKP` `Ed25519`) | Claims `scope` / `roles` / `groups` OIDC padrão | [Receita 2](#receita-2-relying-parties-oidc-padrao-e-federacao-corporativa) |
+| **Microsserviço S2S / Runner / Agente IA (Auth 2027)** | JWS **3 partes RFC 10073** (`MLDSA65-Ed25519-SHA512`) ou **RFC 9964 `AKP`** (`ML-DSA-65`) + **RFC 9449 `DPoP` `< 8 KB`** (e 4 partes legado) | Offline Zero-DB (`< 0,25 ms` Rust `iam-pqc-sdk` / `28,4 µs` Go `circl`) via `/.well-known/pqc-jwks.json` | gRPC `:8461` `AuthzService/Check` com `Zookie` (`< 2 ms`) | [Receita 3](#receita-3-microsservico-s2s-e-agente-ia-com-auth-2027-rfc-10073-dpop-e-zanzibar-zookie) |
+| **Formulários Públicos Headless** (CLI Login, Signup, Federation Exchange) | Ticket single-use `X-Bot-Attestation` (`TTL <= 120 s`) | `BotDefensePort` Server-Side pré-PG16 (`< 0,3 ms`) | Tiers 0 / 1 (LAN Offline WCAG 2.1 AA) / 2 (WAN opcional) | [Receita 4](#receita-4-protegendo-login-e-registro-com-botdefenseport-tiers-0-1-e-2) |
 
 ```mermaid
 flowchart LR
-    SPA["1. Browser SPA / BFF"] -->|"Cookie sovereign_iam_sid (135B) + PAR PKCE S256"| IAM["iam-server (:8460 HTTPS TLS 1.3 X25519MLKEM768)"]
-    RP["2. GitLab / Grafana / K8s"] -->|"OIDC Discovery + 3-part EdDSA JWT"| IAM
-    BFF_EX["3. BFF / Agente IA"] -->|"RFC 8693 Token Exchange"| IAM
-    IAM -->|"4-part Ed25519+ML-DSA-65"| S2S["Microsservico Consumidor"]
-    S2S -->|"verify_hybrid_pqc_token (< 0.25 ms, Zero-DB)"| SDK["iam-pqc-sdk + pqc-jwks.json"]
+    SPA["1. Browser SPA / BFF"] -->|"Hosted Login /t/{slug}/login + Cookie 135B SameSite=Lax + PKCE S256"| IAM["iam-server (:8460 REST/OIDC/Hosted UI + /docs)"]
+    RP["2. GitLab / Grafana / K8s"] -->|"OIDC Discovery + Basic Auth + 3-part Ed25519/EdDSA JWT"| IAM
+    BFF_EX["3. Worker / Agente IA"] -->|"client_credentials ou RFC 8693 + DPoP"| IAM
+    IAM -->|"3-part RFC 10073 / AKP + cnf.jkt (< 8 KB)"| S2S["Microsservico Consumidor (Rust / Go / Node / Python)"]
+    S2S -->|"verify_pqc_access_token + verify_dpop_proof (< 0.25 ms)"| SDK["iam-pqc-sdk / circl + pqc-jwks.json"]
     S2S -->|"gRPC :8461 Check + X-Authz-Zookie (< 2 ms)"| GRPC["iam-server (:8461 HTTP/2 gRPC)"]
 ```
 
 ---
 
-## Pré-requisito Comum: Criar Tenant e Registrar Aplicação Cliente
+## Pré-requisito Comum: Provisionar em 1 Comando (`salus bootstrap apply`) ou via REST
 
-Antes de integrar qualquer cliente, provisione um tenant isolado (ou reutilize um existente) e registre o `client_id` com `Idempotency-Key`:
+A maneira mais rápida e idempotente de criar seu tenant, registrar o cliente OIDC Web (`confidential_web`), registrar o cliente S2S Pós-Quântico (`s2s_pqc_service` com `require_dpop: true`) e gerar arquivos `0600` prontos para consumo é usar a CLI `salus`:
+
+```bash
+set -a && . ./.env && set +a
+mkdir -p ./out-creds
+
+salus bootstrap apply \
+  --url http://127.0.0.1:8460 \
+  --setup-token "${IAM_BOOTSTRAP_SETUP_TOKEN}" \
+  --file examples/community-demo-bootstrap.json \
+  --out-creds ./out-creds
+# Grava ./out-creds/acme-oidc.env e ./out-creds/salus-agent-creds.json (chmod 0600)
+```
+
+Caso prefira provisionar programaticamente via REST API com `Idempotency-Key`:
 
 ```bash
 export IAM_URL="https://iam.example.internal:8460"
@@ -74,11 +92,16 @@ curl -fsS --cacert /etc/sovereign-iam/certs/internal-root-ca.crt \
 
 ---
 
-## Receita 1: Web SPA e BFF com Phantom Cookie e OIDC PKCE `S256`
+## Receita 1: Web SPA, Hosted Login e BFF com Phantom Cookie e OIDC PKCE `S256`
 
-### Por que Phantom Cookie + OAuth 2.1 PAR/PKCE `S256`
+### Por que Phantom Cookie (`SameSite=Lax`) + Hosted Login + OAuth 2.1 PAR/PKCE `S256`
 
-Navegadores descartam cookies HTTP acima de `4.096 Bytes` (RFC 6265), o que inviabiliza gravar assinaturas `ML-DSA-65` (`3.309 B`) no header `Set-Cookie`. Para respeitar esse limite físico, o Salus IAM Auth emite no browser apenas o cookie opaco `sovereign_iam_sid` (`256 bits` CSPRNG, `43` caracteres Base64URL, `~135 B` totais com `HttpOnly; Secure; SameSite=Strict`) e persiste somente seu hash `SHA-256` em `authn.sessions`. OAuth 2.1 proíbe `Implicit Flow` e `PKCE plain`: todos os clientes (públicos e confidenciais) utilizam `code_challenge_method = "S256"` com **Pushed Authorization Requests (PAR, RFC 9126)**.
+Navegadores descartam cookies HTTP acima de `4.096 Bytes` (`draft-ietf-httpbis-rfc6265bis-22`), o que inviabiliza gravar assinaturas `ML-DSA-65` (`3.309 B`) no header `Set-Cookie`. Para respeitar esse limite físico e permitir redirecionamentos top-level de SSO OIDC, o Salus IAM Auth emite no browser apenas o cookie opaco `sovereign_iam_sid` (`256 bits` CSPRNG, `43` caracteres Base64URL, `~135 B` totais com `HttpOnly; [Secure;] SameSite=Lax`, ativando `Secure` automaticamente quando `IAM_TLS_ENABLED=true` ou `IAM_ISSUER_BASE_URL` inicia com `https://`) e persiste somente seu hash `SHA-256` em `authn.sessions`.
+
+Na `v1.1.0`, o `iam-server` embute **Hosted Login e OIDC Scope Consent UI Zero-CDN WCAG 2.1 AA**:
+- Quando um navegador (`Accept: text/html`) acessa `GET /t/{slug}/oauth2/authorize` sem sessão Phantom ativa, o Salus responde `302 Found -> /t/{slug}/login?client_id=...&request_uri=...` (renderizando login Argon2id, TOTP atômico anti-replay e Passkeys COSE `-8`/`-49`).
+- Se `first_party_skip_consent = false` e o usuário ainda não aprovou os escopos pedidos, o Salus redireciona para `GET /t/{slug}/consent` (`authn.oidc_consents`) antes de emitir o `code`.
+- Chamadas puras de API (sem `Accept: text/html` e sem sessão) continuam recebendo `401 UNAUTHORIZED` determinístico.
 
 ### Passo 1.1: Gerar Par PKCE `S256` e Registrar `PAR` (`POST /oauth2/par`)
 
@@ -138,18 +161,23 @@ AUTH_CODE="$(curl -fsS --cacert /etc/sovereign-iam/certs/internal-root-ca.crt \
   "${IAM_URL}/t/acme-prod/oauth2/authorize?client_id=acme-portal-bff&request_uri=${REQUEST_URI}" \
   | awk -F'code=' '/^location:/I {split($2, a, "&"); gsub(/\r/, "", a[1]); print a[1]}')"
 
-# 2. Trocar code + code_verifier S256 no BFF
+# 2. Trocar code + code_verifier S256 no BFF via client_secret_basic (Authorization: Basic)
+# Regra RFC 6749 §2.3: ao usar Authorization: Basic, NAO envie client_secret duplicado no body
 TOKEN_RESP="$(curl -fsS --cacert /etc/sovereign-iam/certs/internal-root-ca.crt \
+  -u "acme-portal-bff:${CLIENT_SECRET}" \
   -X POST "${IAM_URL}/t/acme-prod/oauth2/token" \
-  -H "Content-Type: application/json" \
-  -d "{
-    \"grant_type\": \"authorization_code\",
-    \"client_id\": \"acme-portal-bff\",
-    \"client_secret\": \"${CLIENT_SECRET}\",
-    \"redirect_uri\": \"https://portal.acme.internal/auth/callback\",
-    \"code\": \"${AUTH_CODE}\",
-    \"code_verifier\": \"${CODE_VERIFIER}\"
-  }")"
+  -H "Content-Type: application/x-www-form-urlencoded" \
+  --data-urlencode "grant_type=authorization_code" \
+  --data-urlencode "redirect_uri=https://portal.acme.internal/auth/callback" \
+  --data-urlencode "code=${AUTH_CODE}" \
+  --data-urlencode "code_verifier=${CODE_VERIFIER}")"
+
+ACCESS_TOKEN="$(printf '%s' "${TOKEN_RESP}" | jq -r '.access_token')"
+
+# 3. Consultar perfil OIDC Core §5.3 UserInfo com o access_token (nunca envie o id_token como Bearer)
+curl -fsS --cacert /etc/sovereign-iam/certs/internal-root-ca.crt \
+  "${IAM_URL}/t/acme-prod/oauth2/userinfo" \
+  -H "Authorization: Bearer ${ACCESS_TOKEN}" | jq .
 ```
 
 ### Passo 1.4: Rotação Single-Use de Refresh Token e Logout (`AD-06`)
@@ -165,7 +193,9 @@ Sistemas externos que implementam apenas RFC 7519 (JWTs de 3 partes) consomem os
 | Endpoint Público OIDC | URL por Tenant |
 |---|---|
 | OpenID Discovery 1.0 | `https://iam.example.internal:8460/t/{tenant_slug}/.well-known/openid-configuration` |
-| JWKS Clássico (`OKP Ed25519` / `EdDSA`) | `https://iam.example.internal:8460/t/{tenant_slug}/.well-known/jwks.json` |
+| JWKS Clássico (`OKP Ed25519` RFC 9864 / `EdDSA`) | `https://iam.example.internal:8460/t/{tenant_slug}/.well-known/jwks.json` |
+| OIDC UserInfo (`Bearer` ou `DPoP`) | `https://iam.example.internal:8460/t/{tenant_slug}/oauth2/userinfo` |
+| Hosted Login & Consent UI | `https://iam.example.internal:8460/t/{tenant_slug}/login` · `/t/{tenant_slug}/consent` |
 
 ### 2.1. GitLab Self-Managed (`/etc/gitlab/gitlab.rb`)
 
@@ -198,6 +228,8 @@ gitlab_rails['omniauth_providers'] = [
 
 ### 2.2. Grafana (`/etc/grafana/grafana.ini`)
 
+Com a Hosted Login UI e `/oauth2/userinfo` nativos na `v1.1.0`, o login OIDC no navegador do Grafana funciona diretamente sem BFF intermediário:
+
 ```ini
 [auth.generic_oauth]
 enabled = true
@@ -208,10 +240,10 @@ client_secret = $__file{/etc/secrets/sovereign_iam_client_secret}
 scopes = openid profile email
 auth_url = https://iam.example.internal:8460/t/acme-prod/oauth2/authorize
 token_url = https://iam.example.internal:8460/t/acme-prod/oauth2/token
-api_url = https://iam.example.internal:8460/t/acme-prod/authn/me
+api_url = https://iam.example.internal:8460/t/acme-prod/oauth2/userinfo
 use_pkce = true
 tls_client_ca = /etc/sovereign-iam/certs/internal-root-ca.crt
-role_attribute_path = contains(direct_roles[*], 'role_admin') && 'Admin' || 'Viewer'
+role_attribute_path = contains(roles[*], 'admin') && 'Admin' || 'Viewer'
 ```
 
 ### 2.3. Kubernetes `kube-apiserver` (`AuthenticationConfiguration` OIDC)
@@ -272,40 +304,43 @@ curl -fsS --cacert /etc/sovereign-iam/certs/internal-root-ca.crt \
 
 ---
 
-## Receita 3: Microsserviço Rust e Agente IA com RFC 8693, `iam-pqc-sdk` e Zanzibar `Zookie`
+## Receita 3: Microsserviço S2S e Agente IA com Auth 2027 (`RFC 10073`, `DPoP` `< 8 KB`, `iam-pqc-sdk` e Zanzibar `Zookie`)
 
-Para chamadas service-to-service (S2S), runners de CI/CD e delegação humano-agente, troque a sessão de borda por um **Token Composto Pós-Quântico de 4 partes (`Ed25519 + ML-DSA-65`)** de vida curta (`60..900 s`) e valide-o offline sem tocar no banco de dados.
+Para chamadas service-to-service (S2S), runners de CI/CD e delegação humano-agente na `v1.1.0`, utilize **JWS Pós-Quânticos de 3 partes** (**RFC 10073** `MLDSA65-Ed25519-SHA512` ou **RFC 9964 `AKP`** `ML-DSA-65`) combinados com **RFC 9449 `DPoP`** abaixo do teto de `8.192 B` dos proxies HTTP (mantendo compatibilidade integral com tokens compostos legados de 4 partes `SovereignHybridPQC`).
+
+- **Perfil 1 (`~5,7 KB` `< 8 KB`):** `requested_token_type = "urn:ietf:params:oauth:token-type:pqc-composite-jws"` (`RFC 10073`) + prova `DPoP` `Ed25519`.
+- **Perfil 2 (`~7,9 KB` `< 8 KB`):** `requested_token_type = "urn:ietf:params:oauth:token-type:access_token"` (`at+jwt` compacto `EdDSA` `~680 B` com `cnf.jkt`) + prova `DPoP` **`ML-DSA-65` `AKP`** (padrão usado pelo `backup-agent` e verificado em Go puro `cloudflare/circl` em `28,4 µs`).
+- **Exemplos Poliglotas Completos (Node.js `jose`, Python `PyJWT`, Go `cloudflare/circl` `mldsa65` e Rust Axum):** consulte [plugar-salus-em-5-minutos-nodejs-python-go-rust.md](05-integracao-de-produtos/plugar-salus-em-5-minutos-nodejs-python-go-rust.md).
 
 ```mermaid
 sequenceDiagram
-    participant Ag as BFF ou Agente IA
+    participant Ag as Worker / Agente IA
     participant IAM as iam-server (:8460 / :8461)
-    participant Svc as Microsservico Destino (iam-pqc-sdk)
+    participant Svc as Microsservico Destino (iam-pqc-sdk / Go circl)
 
-    Ag->>IAM: POST /t/acme-prod/oauth2/token (RFC 8693 Token Exchange)
-    IAM-->>Ag: 4-part SovereignHybridPQC (Ed25519 + ML-DSA-65, TTL 300s)
-    Ag->>Svc: Chamada API + Authorization Bearer <4-part-token> + X-Authz-Zookie: 1048577
-    Svc->>Svc: verify_hybrid_pqc_token offline (< 0.25 ms, dual-sig strict)
+    Ag->>IAM: POST /t/acme-prod/oauth2/token (Basic Auth + DPoP + RFC 8693 / client_credentials)
+    IAM-->>Ag: 3-part RFC 10073 JWS (ou compact at+jwt) com cnf.jkt (TTL 300s)
+    Ag->>Svc: Authorization: DPoP <at+jwt> + DPoP: <dpop+jwt> + X-Authz-Zookie: 1048577 (< 8 KB)
+    Svc->>Svc: verify_pqc_access_token + verify_dpop_proof offline (< 0.25 ms Rust / 28.4 us Go)
     Svc->>IAM: gRPC :8461 AuthzService/Check (subject, relation, object, zookie=1048577)
     IAM-->>Svc: CheckResponse (allowed=true, evaluated_zookie=1048577, 410 us)
     Svc-->>Ag: 200 OK
 ```
 
-### Passo 3.1: Emitir Token Composto 4-Partes via RFC 8693 Token Exchange
+### Passo 3.1: Emitir JWS Pós-Quântico RFC 10073 (ou Híbrido) via Token Endpoint
 
-O motor calcula a interseção estrita `effective_scopes = subject_permissions ∩ client_allowed_scopes ∩ requested_scopes`. Caso a interseção seja vazia, rejeita com `403 FORBIDDEN`. Para agentes ou pipelines, vincule opcionalmente `delegation_id` e o digest `artifact_sha256` do artefato autorizado:
+O motor calcula a interseção estrita `effective_scopes = subject_permissions ∩ client_allowed_scopes ∩ requested_scopes` (e suporta prefix-wildcards como `orders:region:*` em `client_credentials`). Caso a interseção seja vazia, rejeita com `403 FORBIDDEN`:
 
 ```bash
-HYBRID_RESP="$(curl -fsS --cacert /etc/sovereign-iam/certs/internal-root-ca.crt \
+PQC_RESP="$(curl -fsS --cacert /etc/sovereign-iam/certs/internal-root-ca.crt \
+  -u "orders-agent-s2s:${S2S_CLIENT_SECRET}" \
   -X POST "${IAM_URL}/t/acme-prod/oauth2/token" \
   -H "Content-Type: application/json" \
   -d "{
     \"grant_type\": \"urn:ietf:params:oauth:grant-type:token-exchange\",
-    \"client_id\": \"orders-agent-s2s\",
-    \"client_secret\": \"${S2S_CLIENT_SECRET}\",
     \"subject_token\": \"${SUBJECT_ACCESS_OR_PHANTOM_TOKEN}\",
     \"subject_token_type\": \"urn:ietf:params:oauth:token-type:access_token\",
-    \"requested_token_type\": \"urn:sovereign:params:oauth:token-type:pqc-hybrid-jwt\",
+    \"requested_token_type\": \"urn:ietf:params:oauth:token-type:pqc-composite-jws\",
     \"audience\": \"orders-core-api\",
     \"scope\": \"orders:read orders:approve\",
     \"ttl_seconds\": 300,
@@ -313,55 +348,66 @@ HYBRID_RESP="$(curl -fsS --cacert /etc/sovereign-iam/certs/internal-root-ca.crt 
     \"artifact_sha256\": \"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\"
   }")"
 
-HYBRID_PQC_TOKEN="$(printf '%s' "${HYBRID_RESP}" | jq -r '.access_token')"
-# Estrutura: <b64u_header>.<b64u_claims>.<b64u_ed25519_64B>.<b64u_mldsa65_3309B>
+PQC_ACCESS_TOKEN="$(printf '%s' "${PQC_RESP}" | jq -r '.access_token')"
+# JWS 3 partes RFC 10073: <b64u_header>.<b64u_claims>.<b64u_mldsa65_3309B_concat_ed25519_64B>
 ```
 
-### Passo 3.2: Verificação Offline Zero-DB em Rust com `iam-pqc-sdk`
+### Passo 3.2: Verificação Offline Zero-DB em Rust (`iam-pqc-sdk` + `DPoP`)
 
-Adicione `iam-pqc-sdk` ao `Cargo.toml` do microsserviço consumidor (a crate não puxa `sqlx` nem drivers de banco). Cacheie o documento público `GET /t/{slug}/.well-known/pqc-jwks.json` em memória (atualizando a cada `5 min` ou quando encontrar um `kid` novo) e valide cada requisição em `< 0,25 ms`:
+Adicione `iam-pqc-sdk` ao `Cargo.toml` do microsserviço consumidor (zero dependência de `sqlx`). Cacheie `GET /t/{slug}/.well-known/pqc-jwks.json` (`akp_keys` RFC 9964 + `keys` compostas) em memória e use `verify_pqc_access_token` + `verify_dpop_proof`:
 
 ```rust
 use chrono::Utc;
 use iam_pqc_sdk::{
     AUTHZ_ZOOKIE_HEADER, SdkVerifyError, TokenVerificationOptions, ZookieConsistencyHelper,
-    verify_eddsa_oidc_jwt, verify_hybrid_pqc_token,
+    verify_dpop_proof, verify_pqc_access_token,
 };
-use kernel_pqc::{JwtClaims, PqcJwksDocument, StandardJwksDocument};
+use kernel_pqc::{JwtClaims, PqcJwksDocument};
 use kernel_types::Zookie;
 
-/// Valida um token composto 4-partes Ed25519 + ML-DSA-65 em modo fail-closed.
-/// Se 1 bit de Ed25519 OU 1 bit de ML-DSA-65 for adulterado, retorna Err(SdkVerifyError).
-pub fn authenticate_s2s_request(
-    bearer_token: &str,
+/// Valida JWS 3 partes (RFC 10073, ML-DSA-65 AKP, Ed25519/EdDSA) e 4 partes legado,
+/// exigindo prova RFC 9449 DPoP sempre que o token carregar `cnf.jkt`.
+pub fn authenticate_s2s_or_dpop_request(
+    auth_scheme: &str,
+    raw_token: &str,
+    dpop_header: Option<&str>,
+    http_method: &str,
+    http_url: &str,
     cached_pqc_jwks: &PqcJwksDocument,
     raw_zookie_header: Option<&str>,
 ) -> Result<(JwtClaims, Option<Zookie>), SdkVerifyError> {
+    let now = Utc::now();
     let opts = TokenVerificationOptions::new(
         "https://iam.example.internal:8460/t/acme-prod",
         "orders-core-api",
-        Utc::now(),
+        now,
     );
 
-    let claims = verify_hybrid_pqc_token(bearer_token, cached_pqc_jwks, &opts)?;
+    let claims = verify_pqc_access_token(raw_token, cached_pqc_jwks, &opts)?;
 
-    let required_zookie = ZookieConsistencyHelper::parse_header_value(raw_zookie_header)
+    if let Some(ref cnf) = claims.cnf {
+        if !auth_scheme.eq_ignore_ascii_case("DPoP") {
+            return Err(SdkVerifyError::MalformedToken(
+                "sender-constrained cnf.jkt token rejected over Bearer".into(),
+            ));
+        }
+        let proof = dpop_header
+            .ok_or_else(|| SdkVerifyError::MalformedToken("missing DPoP header".into()))?;
+        verify_dpop_proof(
+            proof,
+            http_method,
+            http_url,
+            Some(raw_token),
+            Some(cnf.jkt.as_str()),
+            now,
+            60,
+        )?;
+    }
+
+    let required_zookie = ZookieConsistencyHelper::parse_incoming_header(raw_zookie_header)
         .map_err(|e| SdkVerifyError::MalformedToken(format!("{AUTHZ_ZOOKIE_HEADER}: {e}")))?;
 
     Ok((claims, required_zookie))
-}
-
-/// Caso o endpoint tambem aceite JWTs OIDC padrao de 3 partes (EdDSA):
-pub fn authenticate_oidc_eddsa_fallback(
-    bearer_token: &str,
-    cached_std_jwks: &StandardJwksDocument,
-) -> Result<JwtClaims, SdkVerifyError> {
-    let opts = TokenVerificationOptions::new(
-        "https://iam.example.internal:8460/t/acme-prod",
-        "orders-core-api",
-        Utc::now(),
-    );
-    verify_eddsa_oidc_jwt(bearer_token, cached_std_jwks, &opts)
 }
 ```
 
@@ -410,7 +456,7 @@ LAST_ZOOKIE="$(printf '%s' "${WRITE_RESP}" | jq -r '.zookie')"
 ```bash
 curl -fsS --cacert /etc/sovereign-iam/certs/internal-root-ca.crt \
   -X POST "${IAM_URL}/api/v1/tenants/${TENANT_ID}/authz/check" \
-  -H "Authorization: Bearer ${HYBRID_PQC_TOKEN}" \
+  -H "Authorization: Bearer ${PQC_ACCESS_TOKEN}" \
   -H "X-Authz-Zookie: ${LAST_ZOOKIE}" \
   -H "Content-Type: application/json" \
   -d "{

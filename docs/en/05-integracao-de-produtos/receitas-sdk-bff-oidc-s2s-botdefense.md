@@ -4,55 +4,46 @@ slug: "receitas-sdk-bff-oidc-s2s-botdefense"
 sidebar_position: 6
 category: "integracao-de-produtos"
 order: 6
-version: "1.0.0"
+version: "1.1.0"
 ---
 
 # SDK recipes: BFF, OIDC, S2S and BotDefense
 
-The long guide [docs/sdk-integration-guide.md](../sdk-integration-guide.md) has four recipes. This page is the operational index: when to use each one, the minimum steps, and the link to the long guide. It does not duplicate OpenAPI.
+For runnable copy-paste code in **Node.js, Python, Go, and Rust**, start with **[plugar-salus-em-5-minutos-nodejs-python-go-rust](plugar-salus-em-5-minutos-nodejs-python-go-rust.md)**. For concrete `curl` payloads and error fixes, see **[referencia-pratica-api-payloads-e-erros](../06-referencia-api-e-seguranca/referencia-pratica-api-payloads-e-erros.md)** and the live `GET /docs` portal.
 
-Common prerequisite: tenant created and app registered. `client_secret_once` is returned only on `201`.
+The full guide [docs/sdk-integration-guide.md](../sdk-integration-guide.md) details four integration recipes. This page is the operational index.
+
+Common prerequisite: `salus bootstrap apply` (or tenant created and app registered via API; `client_secret_once` is returned only on `201`).
 
 | Profile | Credential | Recipe in the SDK guide | Guide in this tree |
 | :--- | :--- | :--- | :--- |
-| Web SPA / BFF | Phantom + PAR/PKCE | Recipe 1 | [login-phantom-argon2-e-sessoes](../03-autenticacao-oauth-e-diretorio/login-phantom-argon2-e-sessoes.md) |
-| GitLab, Grafana, K8s | 3-part EdDSA JWT | Recipe 2 | [oidc-relying-parties-gitlab-grafana-k8s](oidc-relying-parties-gitlab-grafana-k8s.md) |
-| Microservice / agent | 4-part hybrid | Recipe 3 | [s2s-iam-pqc-sdk-rfc8693-e-zanzibar](s2s-iam-pqc-sdk-rfc8693-e-zanzibar.md) |
-| Public login / register | `X-Bot-Attestation` | Recipe 4 | [botdefense-tiers-e-attestacao](../06-referencia-api-e-seguranca/botdefense-tiers-e-attestacao.md) |
+| Web SPA / Hosted Login / BFF | Phantom (`SameSite=Lax`) + Hosted Login + PAR/PKCE | Recipe 1 | [plugar-salus-em-5-minutos-nodejs-python-go-rust](plugar-salus-em-5-minutos-nodejs-python-go-rust.md) |
+| GitLab, Grafana, K8s | 3-part `Ed25519`/`EdDSA` JWT + `/oauth2/userinfo` | Recipe 2 | [oidc-relying-parties-gitlab-grafana-k8s](oidc-relying-parties-gitlab-grafana-k8s.md) |
+| Microservice / agent (Auth 2027) | 3-part **RFC 10073** / **`AKP`** JWS + **`< 8 KB` `DPoP`** | Recipe 3 | [s2s-iam-pqc-sdk-rfc8693-e-zanzibar](s2s-iam-pqc-sdk-rfc8693-e-zanzibar.md) |
+| Headless public login / register | `X-Bot-Attestation` | Recipe 4 | [botdefense-tiers-e-attestacao](../06-referencia-api-e-seguranca/botdefense-tiers-e-attestacao.md) |
 
-## Recipe 1. BFF with Phantom and PKCE S256
+## Recipe 1. Web SPA, Hosted Login, and BFF with PKCE S256
 
-1. Generate `code_verifier` and S256 `code_challenge`.
-2. `POST /t/{slug}/oauth2/par`.
-3. BotDefense + `POST /t/{slug}/authn/login` (or Passkey). Keep the cookie on the BFF, never a JWT in `localStorage`.
-4. `GET /t/{slug}/oauth2/authorize?client_id=...&request_uri=...` with the cookie.
-5. `POST /t/{slug}/oauth2/token` with `code` and `code_verifier`.
-6. Single-use refresh. Reuse kills the family.
-
-Without Hosted Login UI, step 4 fails with `401` if the browser reaches authorize without a session. The BFF must authenticate first. See [roadmap](../02-operacao-e-deploy/roadmap-limites-e-features.md).
-
-Detail and JSON: Recipe 1 of the SDK guide.
+1. Generate `code_verifier` and S256 `code_challenge` (with optional `POST /t/{slug}/oauth2/par`).
+2. Redirect the browser to `GET /t/{slug}/oauth2/authorize`: when unauthenticated, Salus redirects `302 -> /t/{slug}/login` (WCAG 2.1 AA Hosted Login) and `/t/{slug}/consent` when required.
+3. On your BFF callback, exchange `code` + `code_verifier` at `POST /t/{slug}/oauth2/token` using `client_secret_basic` (`Authorization: Basic`), omitting `client_secret` from the body.
+4. Call `/t/{slug}/oauth2/userinfo` with the `access_token` (`typ: "at+jwt"`). Never store JWTs in `localStorage`.
+5. Rotate single-use refresh tokens under a per-session BFF mutex (reuse kills the entire `family_id`).
 
 ## Recipe 2. Classic OIDC RP
 
-1. Discovery at `/t/{slug}/.well-known/openid-configuration`.
+1. Discovery at `/t/{slug}/.well-known/openid-configuration` and UserInfo at `/t/{slug}/oauth2/userinfo`.
 2. JWKS `OKP`/`Ed25519`/`EdDSA`.
-3. Configure issuer, client id/secret, PKCE.
-4. Validate a 3-part JWT. Reject a 4-part hybrid token.
+3. Configure issuer, client id/secret (`client_secret_basic`), and PKCE `S256`.
+4. GitLab and Grafana work directly in the browser via Hosted Login UI; Kubernetes `AuthenticationConfiguration` verifies JWTs on `kube-apiserver`.
 
-Grafana and GitLab in a browser hit the same authorize-without-session limit. Kubernetes `AuthenticationConfiguration` validates JWT on the apiserver and does not depend on a Phantom cookie.
+## Recipe 3. Auth 2027 Post-Quantum S2S (`RFC 10073`, `< 8 KB` `DPoP`, and SDK)
 
-Detail: Recipe 2 of the SDK guide.
-
-## Recipe 3. S2S with RFC 8693 and the SDK
-
-1. App `s2s_pqc_service`.
-2. Token Exchange with `requested_token_type=urn:sovereign:params:oauth:token-type:pqc-hybrid-jwt`, TTL 60..900.
-3. Cache `pqc-jwks.json`.
-4. Fail-closed `verify_hybrid_pqc_token`.
-5. Zanzibar Check with Zookie.
-
-Detail: Recipe 3 of the SDK guide.
+1. App `s2s_pqc_service` (`require_dpop: true`).
+2. `client_credentials` or RFC 8693 Token Exchange minting a 3-part `urn:ietf:params:oauth:token-type:pqc-composite-jws` (**Profile 1** + `Ed25519` `DPoP`) or compact `at+jwt` carrying `cnf.jkt` (**Profile 2** + `ML-DSA-65` `AKP` `DPoP`), keeping combined HTTP headers `< 8,192 B`.
+3. Cache `/.well-known/pqc-jwks.json`.
+4. `verify_pqc_access_token` + `verify_dpop_proof` in Rust (`< 0.25 ms`) or `cloudflare/circl` `mldsa65` in Go (`28.4 µs`).
+5. Zanzibar Check over REST or gRPC `:8461` propagating `X-Authz-Zookie`.
 
 ## Recipe 4. BotDefense
 

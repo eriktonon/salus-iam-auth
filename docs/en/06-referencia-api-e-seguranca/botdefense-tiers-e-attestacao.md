@@ -4,14 +4,14 @@ slug: "botdefense-tiers-e-attestacao"
 sidebar_position: 2
 category: "referencia-api-e-seguranca"
 order: 2
-version: "1.0.0"
+version: "1.1.0"
 ---
 
 # BotDefense: tiers and attestation
 
-Login, registration, federated exchange and recovery go through `BotDefensePort` before PostgreSQL and Argon2id. Recipe 4 of the [SDK guide](../sdk-integration-guide.md) has the proof JSON. Login Passkeys: [passkeys-webauthn-fido2](../03-autenticacao-oauth-e-diretorio/passkeys-webauthn-fido2.md). SCIM: [scim-provisioning-e-offboarding](../03-autenticacao-oauth-e-diretorio/scim-provisioning-e-offboarding.md).
+Login, registration, federated exchange, and recovery go through `BotDefensePort` before PostgreSQL and Argon2id. Recipe 4 of the [SDK guide](../sdk-integration-guide.md) has the proof JSON. Login Passkeys: [passkeys-webauthn-fido2](../03-autenticacao-oauth-e-diretorio/passkeys-webauthn-fido2.md). SCIM: [scim-provisioning-e-offboarding](../03-autenticacao-oauth-e-diretorio/scim-provisioning-e-offboarding.md).
 
-Challenge returns `required_tier`. Current verify accepts a Tier 0 HMAC proof even when the challenge asked for Tier 1. That gap is on the [roadmap](../02-operacao-e-deploy/roadmap-limites-e-features.md).
+In `v1.1.0`, `hmac_tag_b64u` cryptographically binds the issued `required_tier`: submitting a Tier-0 `hmac_nonce_v1` proof against a challenge that demanded `tier1_offline_attest` fails closed. Browser users authenticating through the Hosted Login UI (`/t/{slug}/login`) have CSRF and BotDefense handled transparently server-side.
 
 ## Tiers
 
@@ -100,4 +100,4 @@ Without a valid ticket, `enforce_bot_defense_gate` returns `403` with code `BOT_
 
 Metric: `iam_bot_defense_decisions_total{verdict="allow|elevate|block"}` on `:8462/metrics`.
 
-`IAM_BOT_TIER0_RPS_LIMIT` and `IAM_BOT_TIER2_TIMEOUT_MS` are in the template and are not read by Rust. Risk policy lives in `defense.risk_policies`.
+`IAM_BOT_TIER0_RPS_LIMIT` and `IAM_BOT_TIER2_TIMEOUT_MS` are read by `bins/iam-server/src/config.rs` and applied via `ConfiguredRiskPolicyAdapter`.

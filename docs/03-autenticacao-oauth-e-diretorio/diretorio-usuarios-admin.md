@@ -4,7 +4,7 @@ slug: "diretorio-usuarios-admin"
 sidebar_position: 4
 category: "autenticacao-oauth-e-diretorio"
 order: 4
-version: "1.0.0"
+version: "1.1.0"
 ---
 
 # Diretório de usuários admin

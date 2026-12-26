@@ -4,25 +4,28 @@ slug: "login-phantom-argon2-e-sessoes"
 sidebar_position: 3
 category: "autenticacao-oauth-e-diretorio"
 order: 3
-version: "1.0.0"
+version: "1.1.0"
 ---
 
 # Login Phantom, Argon2id e sessões
 
-Login local verifica senha com Argon2id e emite cookie opaco `sovereign_iam_sid`. O banco guarda só o hash SHA-256 em `authn.sessions`. O cookie tem cerca de 135 bytes, `HttpOnly; Secure; SameSite=Strict`.
+Login local verifica senha com Argon2id e emite cookie opaco `sovereign_iam_sid`. O banco guarda apenas o hash `SHA-256` em `authn.sessions`. O cookie ocupa cerca de 135 bytes com `HttpOnly; [Secure;] SameSite=Lax` (`Secure` entra automaticamente quando `IAM_TLS_ENABLED=true` ou `IAM_ISSUER_BASE_URL` começa com `https://`, permitindo login web no quickstart HTTP local e redirecionamentos SSO OIDC top-level).
 
-O bulkhead Argon2id usa `production_default()`: 8 slots, 64 MiB, espera máxima 250 ms. Estouro devolve `429 RATE_LIMITED` com `Retry-After: 2`. As variáveis `IAM_ARGON2_*` do template não são lidas. Ver [roadmap](../02-operacao-e-deploy/roadmap-limites-e-features.md).
+O bulkhead Argon2id é configurado pelas variáveis `IAM_ARGON2_*` (`bins/iam-server/src/config.rs`), com padrão de 8 slots concorrentes, 64 MiB (`65536` KiB) e espera máxima de 250 ms (`512 MiB` de teto de memória). Estouro devolve `429 RATE_LIMITED` com `Retry-After: 2`.
 
-Registro self-service só ocorre se o tenant tiver `allow_self_registration`. O bootstrap raiz liga essa flag. Login e registro passam pelo BotDefense.
+Para aplicações web no navegador, use a **Hosted Login UI** nativa em `/t/{slug}/login` (acionada automaticamente ao redirecionar o browser para `GET /t/{slug}/oauth2/authorize`). As rotas JSON `/t/{slug}/authn/*` abaixo atendem fluxos headless, CLIs e BFFs dedicados.
+
+Registro self-service só ocorre se o tenant tiver `allow_self_registration`. Login e registro headless passam pelo BotDefense.
 
 ## Rotas
 
 | Método | Path | Auth |
 | :--- | :--- | :--- |
-| `POST` | `/t/{slug}/authn/register` | BotDefense; tenant com self-registration |
-| `POST` | `/t/{slug}/authn/login` | BotDefense |
-| `POST` | `/t/{slug}/authn/logout` | sessão |
-| `GET` | `/t/{slug}/authn/me` | sessão ou Bearer com subject |
+| `GET\|POST` | `/t/{slug}/login` | Hosted Login SSR Zero-CDN WCAG 2.1 AA (CSRF + BotDefense integrado) |
+| `POST` | `/t/{slug}/authn/register` | BotDefense (`X-Bot-Attestation`); tenant com self-registration |
+| `POST` | `/t/{slug}/authn/login` | BotDefense (`X-Bot-Attestation`) |
+| `POST` | `/t/{slug}/authn/logout` | sessão ou Bearer |
+| `GET` | `/t/{slug}/authn/me` | sessão, Bearer ou `DPoP` com subject |
 
 Senha: 12 a 128 caracteres. Lockout no login: 5 tentativas em 900 s. TTL de sessão: `session_ttl_seconds` do tenant (bootstrap usa 28800).
 
@@ -63,9 +66,9 @@ curl -fsS -c /tmp/salus-cookie.jar -X POST \
 
 Resposta: `principal_id`, `tenant_id`, `email`, `display_name`, `mfa_totp_enabled`, `amr`, `direct_roles`, `session.{session_id,issued_at,expires_at,transport_pqc_suite}`. Header `Set-Cookie` traz `sovereign_iam_sid`.
 
-`totp_code` é opcional no DTO. Use só se o principal tiver TOTP ligado.
+`totp_code` é opcional no DTO e aplica proteção atômica anti-replay (`totp_last_used_step`, RFC 6238 §5.2) quando o principal tem TOTP habilitado.
 
-No template HTTP o atributo `Secure` impede o browser de gravar o cookie. `curl -c` em laboratório HTTP funciona para API. Login web pede TLS.
+Como `cookie_secure()` é sensível ao transporte (`IAM_TLS_ENABLED` ou `IAM_ISSUER_BASE_URL` `https://`), o cookie funciona tanto no navegador em `http://127.0.0.1:8460` durante o quickstart local quanto com `; Secure` obrigatório sob HTTPS em produção.
 
 ## 3. Sessão atual e logout
 

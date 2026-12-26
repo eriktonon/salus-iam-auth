@@ -108,7 +108,7 @@ Antes de reiniciar o servidor Linux:
 
 ## 3. Backup Pré-Migration e Rollback (`scripts/db-backup.sh`)
 
-Nenhuma alteração DDL (`migrations/V1..V8` ou futuras `V9+`) nem script de rollback deve ser aplicado em `:8469` sem gerar e verificar um snapshot prévio.
+Nenhuma alteração DDL (`migrations/V1..V9` ou futuras `V10+`) nem script de rollback deve ser aplicado em `:8469` sem gerar e verificar um snapshot prévio.
 
 ### 3.1. Execução do Snapshot Pré-Migration (`umask 077`)
 

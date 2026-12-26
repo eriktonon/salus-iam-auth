@@ -4,14 +4,14 @@ slug: "oidc-relying-parties-gitlab-grafana-k8s"
 sidebar_position: 2
 category: "integracao-de-produtos"
 order: 2
-version: "1.0.0"
+version: "1.1.0"
 ---
 
 # OIDC Relying Parties: GitLab, Grafana and Kubernetes
 
-RFC 7519 RPs consume 3-part `EdDSA` JWTs. Discovery and JWKS are public per slug. Full GitLab, Grafana and `kube-apiserver` snippets are in Recipe 2 of [docs/sdk-integration-guide.md](../sdk-integration-guide.md). This guide fixes the contract, the minimum flow and the UI limit.
+RFC 7519 RPs consume 3-part `Ed25519` (RFC 9864) / `EdDSA` JWTs. Discovery, JWKS, Hosted Login (`/t/{slug}/login`), Consent (`/t/{slug}/consent`), and UserInfo (`/t/{slug}/oauth2/userinfo`) work out-of-the-box per slug in `v1.1.0`. Full GitLab, Grafana, and `kube-apiserver` snippets live in Recipe 2 of [docs/sdk-integration-guide.md](../sdk-integration-guide.md).
 
-Register the application as `confidential_web` (or the matching `app_kind`) at `POST /api/v1/tenants/{id}/apps`. Store `client_secret_once`.
+Register the application as `confidential_web` (or provision in 1 command via `salus bootstrap apply`) at `POST /api/v1/tenants/{id}/apps`. Store `client_secret_once`.
 
 ## Endpoints
 
@@ -21,31 +21,32 @@ Replace `{slug}` with the tenant created at bootstrap.
 | :--- | :--- |
 | Discovery | `https://iam.example.internal:8460/t/{slug}/.well-known/openid-configuration` |
 | JWKS | `https://iam.example.internal:8460/t/{slug}/.well-known/jwks.json` |
+| Hosted Login & Consent | `GET\|POST /t/{slug}/login` · `GET\|POST /t/{slug}/consent` |
 | PAR | `POST /t/{slug}/oauth2/par` |
 | Authorize | `GET /t/{slug}/oauth2/authorize` |
-| Token | `POST /t/{slug}/oauth2/token` |
+| Token (`client_secret_basic` or `post`) | `POST /t/{slug}/oauth2/token` |
+| UserInfo (`Bearer` or `DPoP`) | `GET\|POST /t/{slug}/oauth2/userinfo` |
 
-Supported `code_challenge_method`: `S256`. Implicit flow is not in Discovery.
+Supported `code_challenge_method`: `S256`. Implicit flow is excluded from Discovery.
 
-On the local HTTP template, use `http://127.0.0.1:8460`. A production RP needs HTTPS on the issuer.
+On the local HTTP template, use `http://127.0.0.1:8460` (`sovereign_iam_sid` uses `SameSite=Lax` and omits `Secure` automatically on plain local HTTP). Production RPs require HTTPS on the issuer.
 
-## Authorize without Hosted Login UI
+## Browser Authorize with Built-In Hosted Login UI (`v1.1.0`)
 
-`handle_authorize` requires a Phantom session. Without a session cookie or Bearer, the response is `401` with `Phantom session required for /oauth2/authorize`. There is no HTML login page in this release.
+When a browser (`Accept: text/html`) is redirected by GitLab or Grafana to `GET /t/{slug}/oauth2/authorize` without an active Phantom session, Salus creates an internal 300-second PAR and returns `302 Found -> /t/{slug}/login?client_id=...&request_uri=...`.
 
-A classic RP that redirects the browser to `/oauth2/authorize` completes the flow only if the user already has a Phantom session on the Salus host. Until Hosted Login UI exists, the supported web path is BFF: BotDefense, `POST /t/{slug}/authn/login`, Phantom cookie, then PAR/authorize/token. See [roadmap](../02-operacao-e-deploy/roadmap-limites-e-features.md).
+After authenticating with Argon2id (+ atomic TOTP) or a WebAuthn Passkey (COSE `-8`/`-49`), Salus sets `Set-Cookie: sovereign_iam_sid=...; SameSite=Lax`, displays `/t/{slug}/consent` when `first_party_skip_consent = false`, and redirects back to the RP `redirect_uri` with `code` and `state`. Non-HTML API calls without a session still receive JSON `401`.
 
-Federated browser login (`idp_hint`, GitHub/Google callback) is on the Phase 2 plan.
+Browser-redirect upstream federated login (`idp_hint` + OAuth callbacks) remains on the [roadmap](../02-operacao-e-deploy/roadmap-limites-e-features.md); upstream assertion exchange operates via `POST /t/{slug}/federation/{idp_id}/exchange`.
 
 ## Minimum procedure
 
 1. Discovery and JWKS.
-2. Register the app and store the secret.
-3. Phantom login on the BFF (lab: cookie jar).
-4. PAR + PKCE S256.
-5. Authorize with the cookie.
-6. Token with `code_verifier`.
-7. Validate the JWT with JWKS `OKP`/`Ed25519`.
+2. Register the app (`salus bootstrap apply` or `POST /api/v1/tenants/{id}/apps`) and store the secret.
+3. Redirect the browser to `/t/{slug}/oauth2/authorize` with `PKCE S256` (or call `POST /oauth2/par` first).
+4. Authenticate on Hosted Login UI (`/t/{slug}/login`).
+5. Exchange `code` + `code_verifier` at `/t/{slug}/oauth2/token` using `client_secret_basic` (`Authorization: Basic`).
+6. Query `/t/{slug}/oauth2/userinfo` with the `access_token` and verify JWTs against `OKP`/`Ed25519` JWKS.
 
 ```bash
 curl -fsS "http://127.0.0.1:8460/t/${TENANT_SLUG}/.well-known/jwks.json" \
@@ -58,9 +59,9 @@ PAR/authorize/token flow: [oauth21-par-pkce-refresh-e-introspect](../03-autentic
 
 ## GitLab
 
-Point `issuer` at `https://iam.example.internal:8460/t/{slug}`. `discovery: true`. Client ID and secret from the registered app. Do not enable auto-link on a mutable email. Keep PKCE on.
+Point `issuer` at `https://iam.example.internal:8460/t/{slug}`, set `discovery: true`, `client_auth_method: 'basic'`, and `pkce: true`. Provide the Client ID and secret from the registered app. Never enable auto-link on a mutable email.
 
-GitLab must reach the issuer and JWKS. The Salus certificate must be trusted by the GitLab host.
+GitLab redirects users to Salus Hosted Login UI, exchanges the `code` via `Authorization: Basic` (`client_secret_basic`), and reads `/oauth2/userinfo`. The Salus TLS certificate must be trusted by the GitLab host.
 
 ## Grafana
 
@@ -68,16 +69,18 @@ GitLab must reach the issuer and JWKS. The Salus certificate must be trusted by 
 [auth.generic_oauth]
 enabled = true
 name = Salus IAM Auth
+allow_sign_up = true
 client_id = grafana-observability-rp
 client_secret = $__file{/etc/secrets/salus_client_secret}
 scopes = openid profile email
 auth_url = https://iam.example.internal:8460/t/acme-prod/oauth2/authorize
 token_url = https://iam.example.internal:8460/t/acme-prod/oauth2/token
-api_url = https://iam.example.internal:8460/t/acme-prod/authn/me
+api_url = https://iam.example.internal:8460/t/acme-prod/oauth2/userinfo
 use_pkce = true
+role_attribute_path = contains(roles[*], 'admin') && 'Admin' || 'Viewer'
 ```
 
-Grafana `auth_url` triggers a browser redirect. Without a prior Phantom session and without Hosted Login UI, authorize returns JSON `401`. Production needs the BFF or a session already established on the Salus host. Do not document Grafana browser login as a ready flow while the UI is missing.
+Grafana `auth_url` redirects the browser to Salus Hosted Login UI (`/t/acme-prod/login`), `token_url` exchanges the code via `client_secret_basic` + PKCE `S256`, and `api_url` reads the standard OIDC `/t/acme-prod/oauth2/userinfo` payload (`sub`, `email`, `name`, `roles`, `groups`).
 
 ## Kubernetes
 

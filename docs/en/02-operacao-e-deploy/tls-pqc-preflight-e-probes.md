@@ -4,14 +4,12 @@ slug: "tls-pqc-preflight-e-probes"
 sidebar_position: 2
 category: "operacao-e-deploy"
 order: 2
-version: "1.0.0"
+version: "1.1.0"
 ---
 
 # PQC TLS, preflight and probes
 
-TLS 1.3 with group `X25519MLKEM768` is implemented in `crates/kernel-pqc` (`rustls` + `aws-lc-rs`). Boot KAT includes the TLS provider. That proves the crypto provider. It does not prove the current listener is HTTPS.
-
-Release limits (TLS default off, health announcing the suite with TLS off, Compose without a certificate volume) are on the [roadmap](roadmap-limites-e-features.md).
+TLS 1.3 with group `X25519MLKEM768` is implemented in `crates/kernel-pqc` (`rustls` + `aws-lc-rs`). Open packaging limits (TLS default off in local templates and `docker-compose.yml` shipping without a default `./certs` volume) are listed on the [roadmap](roadmap-limites-e-features.md).
 
 ## Template state
 
@@ -23,7 +21,7 @@ Current local-template instances do not negotiate TLS. An HTTPS client against `
 
 `:8462` (`/metrics`, `/health`, `/ready` on loopback) always starts as HTTP through `axum::serve`, even when TLS is on for `:8460`/`:8461`.
 
-`IAM_TLS_HYBRID_GROUP` and `IAM_TLS_MIN_VERSION` appear in the template. No `.rs` file reads them.
+`IAM_TLS_HYBRID_GROUP` and `IAM_TLS_MIN_VERSION` serve as declarative preflight guards validated by `deploy/preflight-check.sh` (`rustls` enforces TLS 1.3 and prioritizes `X25519MLKEM768` in code).
 
 ## When PQC TLS is in operation
 
@@ -63,7 +61,7 @@ Handshake:
 openssl s_client -connect 127.0.0.1:8460 -tls1_3 -servername localhost </dev/null
 ```
 
-The Phantom cookie is issued with `Secure`. A browser drops that cookie on `http://`. Real web login needs HTTPS.
+When TLS or an `https://` `IAM_ISSUER_BASE_URL` is active, the Phantom cookie (`SameSite=Lax`) carries `; Secure`. On plain local HTTP (`IAM_TLS_ENABLED=false` and `http://127.0.0.1:8460`), `cookie_secure()` omits `Secure` automatically for local quickstart testing.
 
 ## Preflight
 
@@ -91,7 +89,7 @@ Preflight reads `IAM_TLS_CERT_PATH` from the host `.env`. That path must be read
 
 Public `GET /health` returns `status`, `service` (`sovereign-iam`), `version`, `pqc_kat_verified` and `active_suites`. Failed KAT becomes `503`.
 
-Announced suites: `X25519MLKEM768`, `X25519+ML-KEM-768+AES-256-GCM`, `Ed25519+ML-DSA-65`, `SLH-DSA-SHAKE-128f`. The list describes compiled suites. With TLS off, `:8460` stays HTTP.
+Announced `active_suites`: `X25519+ML-KEM-768+AES-256-GCM`, `X-Wing-Draft11+AES-256-GCM`, `Ed25519+ML-DSA-65`, `MLDSA65-Ed25519-SHA512`, `SLH-DSA-SHAKE-128f`, and `X25519MLKEM768` *(included only when `IAM_TLS_ENABLED=true`)*.
 
 `GET /ready` returns `ready`, `pqc_kat_verified`, `postgres_ok`, `vault_ok` and `outbox_lag_events`. The handler marks `ready` when KAT, PostgreSQL and Vault are ok. HTTP `503` when `ready` is false. `outbox_lag_events` is in the JSON and does not fail `ready` by itself.
 

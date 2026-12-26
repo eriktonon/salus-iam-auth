@@ -4,12 +4,12 @@ slug: "backup-restore-upgrade-e-rotacao"
 sidebar_position: 3
 category: "operacao-e-deploy"
 order: 3
-version: "1.0.0"
+version: "1.1.0"
 ---
 
 # Backup, restore, upgrade and rotation
 
-This guide covers what the repository already runs. Rehearsed restore, a `db-restore.sh` script and master seed rotation are on the [roadmap](roadmap-limites-e-features.md).
+This guide covers `scripts/db-backup.sh`, fail-closed disaster recovery with `scripts/db-restore.sh`, stack upgrades, and per-tenant signing key rotation in `v1.1.0`. Online re-wrapping of `IAM_PQC_MASTER_SEED_HEX` remains on the [roadmap](roadmap-limites-e-features.md).
 
 The long runbook stays in [docs/runbook-sre.md](../runbook-sre.md).
 
@@ -38,35 +38,33 @@ Missing `pg_dump` on PATH exits `127`. Missing `DATABASE_URL` and `PGHOST` exits
 
 Keep the `.dump`, `.schema.sql` and `.sha256` files off the host. Without `IAM_PQC_MASTER_SEED_HEX` (or the equivalent Vault material) sealed keys in the dump cannot be opened.
 
-## Manual restore with `pg_restore`
+## Fail-closed restore with `scripts/db-restore.sh`
 
-There is no `scripts/db-restore.sh`. There is no automated end-to-end restore test. The runbook documents the manual command:
+In `v1.1.0`, `scripts/db-restore.sh` validates `SHA-256` checksum manifests and `pg_restore --list` TOC readability before opening any database connection, takes an automatic pre-restore safety snapshot, runs `pg_restore --clean --if-exists --no-owner --single-transaction` (filtering `SET transaction_timeout` emitted by `pg_restore 17+` clients against PostgreSQL 16), re-applies `V8` least-privilege role grants, and asserts all **7 schemas** and **4 active WORM triggers** post-restore:
 
 ```bash
 DUMP_PATH="./backups/sovereign-iam-pre-upgrade-<TIMESTAMP>.dump"
 
-./scripts/db-backup.sh --verify-only "${DUMP_PATH}"
+# 1. Non-destructive offline verification (SHA-256 manifest + pg_restore TOC)
+./scripts/db-restore.sh --verify-only --dump-file "${DUMP_PATH}"
+
+# 2. Transactional fail-closed restore (requires --confirm-destructive-restore)
 docker compose stop iam-server iam-worker
-pg_restore --clean --if-exists --no-owner --no-privileges \
-  --dbname="${DATABASE_URL}" "${DUMP_PATH}"
+./scripts/db-restore.sh \
+  --dump-file "${DUMP_PATH}" \
+  --target-db-url "${DATABASE_URL}" \
+  --confirm-destructive-restore
 docker compose start iam-server iam-worker
+
 curl -fsS http://127.0.0.1:8460/health | jq .
 curl -fsS http://127.0.0.1:8460/ready | jq .
 ```
 
-Treat this restore as an operational procedure not yet rehearsed in this docs tree. Confirm `/health` and `/ready` after the processes start. Also check:
-
-```sql
-SELECT COUNT(*) FROM information_schema.schemata
-WHERE schema_name IN ('kernel','tenants','defense','authn','federation','authz','audit');
--- expected: 7
-```
-
-Rollback of one migration uses SQL in `migrations/rollback/`:
+Rollback of a specific migration uses SQL in `migrations/rollback/` (from `V9` down to `V1`):
 
 ```bash
 psql "${DATABASE_URL}" --single-transaction -v ON_ERROR_STOP=1 \
-  -f migrations/rollback/V8__rollback.sql
+  -f migrations/rollback/V9__rollback.sql
 ```
 
 Apply rollback from newest to oldest. Do not mix a partial rollback with a full restore without a prior snapshot.

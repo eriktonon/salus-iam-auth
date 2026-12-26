@@ -4,7 +4,7 @@ slug: "zanzibar-schema-tuples-check-e-zookie"
 sidebar_position: 4
 category: "integracao-de-produtos"
 order: 4
-version: "1.0.0"
+version: "1.1.0"
 ---
 
 # Zanzibar: schema, tuplas, Check e Zookie

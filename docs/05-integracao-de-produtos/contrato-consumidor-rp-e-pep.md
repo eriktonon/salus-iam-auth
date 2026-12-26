@@ -4,12 +4,12 @@ slug: "contrato-consumidor-rp-e-pep"
 sidebar_position: 1
 category: "integracao-de-produtos"
 order: 1
-version: "1.0.0"
+version: "1.1.0"
 ---
 
 # Contrato do consumidor RP e PEP
 
-Este guia resume o contrato. O texto canônico curto é [docs/contracts/salus-consumer-contract.md](../contracts/salus-consumer-contract.md). Payloads e erros estão em [docs/contracts/sovereign-iam-api-contract.md](../contracts/sovereign-iam-api-contract.md) e [docs/contracts/openapi-v1.yaml](../contracts/openapi-v1.yaml). Onboarding mínimo: [salus-engine-iam-central-para-produtos-novos](../01-visao-geral/salus-engine-iam-central-para-produtos-novos.md).
+Este guia resume o contrato de integração. O texto canônico curto é [docs/contracts/salus-consumer-contract.md](../contracts/salus-consumer-contract.md). Payloads, `curl` e erros práticos estão em [referencia-pratica-api-payloads-e-erros](../06-referencia-api-e-seguranca/referencia-pratica-api-payloads-e-erros.md), no portal interativo `GET /docs` (`http://127.0.0.1:8460/docs`) e em [docs/contracts/openapi-v1.yaml](../contracts/openapi-v1.yaml). Receitas prontas em Node.js, Python, Go e Rust: [plugar-salus-em-5-minutos-nodejs-python-go-rust](plugar-salus-em-5-minutos-nodejs-python-go-rust.md).
 
 O Salus é IdP e PDP. O produto consumidor é RP e PEP.
 
@@ -28,22 +28,22 @@ curl -fsS "${SALUS}/t/${TENANT}/.well-known/pqc-jwks.json" | jq .
 
 Issuer de exemplo em produção: `https://iam.example.internal:8460/t/acme-prod`. Discovery de slug inexistente devolve `404`.
 
-O documento anuncia PAR, token, introspect, revoke, JWKS clássico, JWKS PQC, PKCE `S256` e `EdDSA`.
+O documento anuncia PAR, authorize, token, `/oauth2/userinfo`, introspect, revoke, JWKS clássico (`Ed25519`/`EdDSA`), JWKS PQC (`AKP` + `RFC 10073`), PKCE `S256` e `dpop_signing_alg_values_supported`.
 
 ## Credenciais
 
-1. Browser/BFF: cookie Phantom `sovereign_iam_sid`. O BFF guarda sessão opaca no próprio host.
-2. API humana / OIDC: JWT `EdDSA` de 3 partes.
-3. S2S: token 4 partes via RFC 8693, TTL `60..900` s.
+1. Browser / Hosted Login / BFF: cookie Phantom `sovereign_iam_sid` (`~135 B`, `SameSite=Lax`). O BFF mantém sessão opaca no próprio host.
+2. API humana / OIDC: JWS `Ed25519` (RFC 9864) ou `EdDSA` de 3 partes (`typ: "at+jwt"`).
+3. S2S Pós-Quântico Auth 2027: JWS 3 partes **RFC 10073** (`MLDSA65-Ed25519-SHA512`) ou **RFC 9964 `AKP`** (`ML-DSA-65`) + **RFC 9449 `DPoP`** (`< 8.192 B` somados nos headers HTTP), TTL `60..900` s (mantendo suporte a tokens híbridos legados de 4 partes).
 
-Escolha um formato por canal. Não misture híbrido em RP clássico.
+Escolha um formato por canal. Não envie token híbrido de 4 partes nem `id_token` como `Bearer` de API.
 
 ## Verificação
 
-Offline com `iam-pqc-sdk`:
+Offline Zero-DB com `iam-pqc-sdk` (ou `cloudflare/circl` `mldsa65` em Go em `28,4 µs`):
 
-- `verify_eddsa_oidc_jwt`
-- `verify_hybrid_pqc_token`
+- `verify_pqc_access_token` + `verify_dpop_proof` (cobre RFC 10073, `AKP`, `Ed25519`/`EdDSA` e 4 partes)
+- `verify_eddsa_oidc_jwt` / `verify_hybrid_pqc_token`
 - `TokenVerificationOptions { expected_issuer, expected_audience, clock_skew }`
 
 Sem SDK: `POST /t/{slug}/oauth2/introspect` com `iam:admin` ou `iam:authz:check`.
@@ -82,9 +82,9 @@ Login e registro públicos exigem `X-Bot-Attestation` depois de `/api/v1/defense
 - Auto-merge por e-mail mutável
 - Assinatura `ML-DSA-65` dentro de cookie HTTP
 
-## Hosted Login
+## Hosted Login e Consent UI (`v1.1.0`)
 
-Não há UI de login hospedada nesta release. `GET /t/{slug}/oauth2/authorize` exige sessão Phantom. Sem sessão, a API responde `401` JSON. O BFF autentica via `POST /t/{slug}/authn/login` e só então segue o authorize. Limite no [roadmap](../02-operacao-e-deploy/roadmap-limites-e-features.md).
+O `iam-server` serve nativamente a Hosted Login e Consent UI Zero-CDN WCAG 2.1 AA em `/t/{slug}/login` e `/t/{slug}/consent` (CSP estrito `'self'`). Quando o navegador (`Accept: text/html`) acessa `GET /t/{slug}/oauth2/authorize` sem sessão Phantom, o servidor redireciona `302 -> /t/{slug}/login` (suportando Argon2id, TOTP atômico e Passkeys COSE `-8`/`-49`) e, se `first_party_skip_consent=false`, apresenta `/t/{slug}/consent` (`authn.oidc_consents`) antes de devolver o `code`. Chamadas não-HTML sem sessão recebem `401` JSON.
 
 ## Erros comuns do consumidor
 

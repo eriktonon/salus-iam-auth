@@ -1,16 +1,16 @@
 # Modelo de Dados, Diagrama ER & Guia de Tuning PostgreSQL 16: Salus IAM Auth v1
 
-> **Última atualização:** 2026-12-16  
-> **Status:** `v1.0.0` (Alinhado a [SPEC.md](../SPEC.md), [ARCHITECTURE-SPINE.md](../ARCHITECTURE-SPINE.md) `AD-02`..`AD-10` e [sovereign-iam-api-contract.md](contracts/sovereign-iam-api-contract.md))  
+> **Última atualização:** 2026-12-26  
+> **Status:** `v1.1.0` (Alinhado a [SPEC.md](../SPEC.md), [ARCHITECTURE-SPINE.md](../ARCHITECTURE-SPINE.md) `AD-02`..`AD-14` e [sovereign-iam-api-contract.md](contracts/sovereign-iam-api-contract.md))  
 > **Engine & Transporte:** PostgreSQL 16 dedicado na porta **`:8469`**, `scram-sha-256` sobre **TLS 1.3 `X25519MLKEM768`** (`rustls >= 0.23.46` + `aws-lc-rs`)
 
 ---
 
 ## 1. Arquitetura de Isolamento Multi-Schema (`AD-03`) e Orçamento de Conexões
 
-O banco de dados do **Salus IAM Auth** (runtime `sovereign-iam`) adota isolamento físico-lógico em **7 schemas PostgreSQL 16** mapeados `1:1` aos módulos do Cargo Workspace, contendo **26 tabelas** no total + roles least-privilege (`V8`):
+O banco de dados do **Salus IAM Auth** (runtime `sovereign-iam`) adota isolamento físico-lógico em **7 schemas PostgreSQL 16** mapeados `1:1` aos módulos do Cargo Workspace, contendo **27 tabelas** no total (`V1..V9`) + roles least-privilege (`V8`):
 
-| Migration | Schema SQL | Crate Proprietária | Tabelas (`26` total) | Regra de Isolamento (`AD-03`) |
+| Migration | Schema SQL | Crate Proprietária | Tabelas (`27` total) | Regra de Isolamento (`AD-03`) |
 |---|---|---|---|---|
 | `V1__kernel_outbox_and_inbox.sql` | `kernel` | `crates/kernel-outbox` | `outbox_events`, `dlq_events`, `inbox_dedup` | Zero FK externa; fila `FOR UPDATE SKIP LOCKED`. |
 | `V2__tenants_and_signing_keys.sql` | `tenants` | `crates/bc-tenants` | `tenants`, `client_apps`, `signing_keys` | Chaves privadas seladas via Envelope PQC + AAD por tenant. |
@@ -20,6 +20,7 @@ O banco de dados do **Salus IAM Auth** (runtime `sovereign-iam`) adota isolament
 | `V6__authz_zanzibar_schemas_and_tuples.sql` | `authz` | `crates/bc-authz-zanzibar` | `authorization_schemas`, `tuples`, `tuple_changelog` | Índices `INCLUDE` covering para `< 2 ms` ReBAC + `zookie BIGSERIAL`. |
 | `V7__audit_worm_hash_chain.sql` | `audit` | `crates/bc-audit-worm` | `events`, `worm_anchors` | Triggers WORM `audit.prevent_worm_mutation()` bloqueando `UPDATE`/`DELETE`/`TRUNCATE`. |
 | `V8__least_privilege_db_roles.sql` | *(roles globais)* | *(infra PG16)* | `sovereign_iam_server_role`, `sovereign_iam_worker_role`, `sovereign_iam_auditor_ro_role` | Roles `NOLOGIN NOSUPERUSER` com timeouts determinísticos e permissão WORM append-only. |
+| `V9__auth2027_dpop_xwing_and_consent.sql` | `authn` / `tenants` | `crates/bc-authn-oidc` + `bc-tenants` | `oidc_consents` (+ `require_dpop`, `first_party_skip_consent`, `dpop_jkt`, `totp_last_used_step`, suítes Auth 2027) | Zero FK cross-schema (`AD-03`, `AD-11..AD-14`). |
 
 ### Invariantes Estruturais Aplicadas
 1. **Zero Cross-Schema Foreign Keys ou JOINs (`AD-03`):** Referências entre Bounded Contexts distintos (`tenant_id`, `principal_id` em `federation`/`defense`/`authz`/`audit`) usam `UUID NOT NULL` validados na camada de aplicação/composição, garantindo independência total de evolução e ausência de contenção de locks cruzados.
@@ -556,7 +557,7 @@ LIMIT 1000;
 - **Síntese Aplicada:**
   1. Em `authz.tuples`, mutações seguem semântica Zanzibar (`INSERT` / `DELETE` atômico com incremento em `tuple_changelog`), onde `UPDATE` in-place é raro; logo o ganho de `Index Only Scan` em workloads `99% Read / 1% Write` domina amplamente.
   2. Em `authn.sessions`, `last_seen_at` **não** foi adicionada à cláusula `INCLUDE` de `idx_sessions_active_token_covering`, permitindo que atualizações periódicas de `last_seen_at` executem **HOT Updates** na mesma página de 8 KB sem reescrever entradas do índice.
-  3. Nas migrations iniciais `V1..V8` (tabelas recém-criadas vazias), `CREATE INDEX IF NOT EXISTS` executa dentro de bloco transacional ACID em `< 1 ms`. Para futuras migrations `V9+` adicionando índices em tabelas quentes em produção, é **obrigatório** executar `CREATE INDEX CONCURRENTLY IF NOT EXISTS` fora de bloco de transação para evitar `SHARE` lock bloqueando escritas.
+  3. Nas migrations `V1..V9` aplicadas sobre volume recém-inicializado, `CREATE INDEX IF NOT EXISTS` executa dentro de bloco transacional ACID em `< 1 ms`. Para migrations `V10+` adicionando índices em tabelas quentes em produção, é **obrigatório** executar `CREATE INDEX CONCURRENTLY IF NOT EXISTS` fora de bloco de transação para evitar `SHARE` lock bloqueando escritas.
 
 ### 5.2. Parâmetros Recomendados do `postgresql.conf` (`sovereign-iam-db` em `:8469`)
 ```ini

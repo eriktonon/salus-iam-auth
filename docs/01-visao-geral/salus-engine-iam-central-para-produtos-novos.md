@@ -4,26 +4,26 @@ slug: "salus-engine-iam-central-para-produtos-novos"
 sidebar_position: 2
 category: "visao-geral"
 order: 2
-version: "1.0.0"
+version: "1.1.0"
 ---
 
 # Salus como engine IAM central para produtos novos
 
-Produto novo trata o Salus como IdP e PDP. O produto entra como Relying Party e Policy Enforcement Point. Senha, sessão de identidade, mint de token e decisão Zanzibar ficam no Salus. O produto guarda a sessão do próprio BFF e aplica invariantes locais de recurso.
+Produto novo trata o Salus como IdP e PDP. O produto entra como Relying Party e Policy Enforcement Point. Senha, Hosted Login UI (`/t/{slug}/login` e `/t/{slug}/consent`), sessão de identidade, mint de token e decisão Zanzibar ficam no Salus. O produto guarda a sessão do próprio BFF e aplica invariantes locais de recurso.
 
-O contrato curto está em [docs/contracts/salus-consumer-contract.md](../contracts/salus-consumer-contract.md). A fachada e a separação RP/PEP estão em [docs/architecture/adr-salus-facade-aegis-rp.md](../architecture/adr-salus-facade-aegis-rp.md). Receitas longas estão em [docs/sdk-integration-guide.md](../sdk-integration-guide.md). Índice das quatro receitas: [receitas-sdk-bff-oidc-s2s-botdefense](../05-integracao-de-produtos/receitas-sdk-bff-oidc-s2s-botdefense.md).
+Para código pronto em **Node.js, Python, Go e Rust**, comece em **[plugar-salus-em-5-minutos-nodejs-python-go-rust](../05-integracao-de-produtos/plugar-salus-em-5-minutos-nodejs-python-go-rust.md)**. O contrato curto está em [docs/contracts/salus-consumer-contract.md](../contracts/salus-consumer-contract.md) e o portal interativo responde em `GET /docs` (`http://127.0.0.1:8460/docs`).
 
 ## Contrato mínimo
 
-1. Criar o tenant (bootstrap ou `POST /api/v1/tenants`).
-2. Registrar a aplicação com `app_kind` `confidential_web` ou `s2s_pqc_service`.
-3. Escolher a modalidade de token.
-4. Verificar o token offline ou por introspecção.
-5. Consultar AuthZ Zanzibar e propagar o Zookie.
-6. Exigir BotDefense no login e no registro.
+1. Provisionar tenant e aplicações em 1 comando com `salus bootstrap apply` (ou `POST /api/v1/bootstrap` + `POST /api/v1/tenants/{id}/apps`).
+2. Registrar a aplicação com `app_kind` `confidential_web` ou `s2s_pqc_service` (`require_dpop: true`).
+3. Escolher a modalidade de token por canal.
+4. Verificar o token offline (`iam-pqc-sdk`, `jose`, `PyJWT`, `go-oidc`/`circl`) ou por introspecção.
+5. Consultar AuthZ Zanzibar e propagar o `X-Authz-Zookie`.
+6. Usar Hosted Login UI para usuários no navegador ou exigir BotDefense em login headless.
 7. Cumprir as proibições do consumidor.
 
-Hosted Login UI não faz parte deste contrato. `GET /t/{slug}/oauth2/authorize` exige sessão Phantom e responde `401` JSON sem ela. Limite no [roadmap](../02-operacao-e-deploy/roadmap-limites-e-features.md).
+Quando o navegador (`Accept: text/html`) acessa `GET /t/{slug}/oauth2/authorize` sem sessão Phantom, o Salus redireciona `302 -> /t/{slug}/login` (Hosted Login WCAG 2.1 AA) e `/t/{slug}/consent` quando `first_party_skip_consent = false`. Chamadas não-HTML sem sessão recebem `401` JSON.
 
 ## 1. Criar tenant
 
@@ -80,9 +80,9 @@ curl -fsS -X POST "http://127.0.0.1:8460/api/v1/tenants/${TENANT_ID}/apps" \
 
 | Consumidor | Modalidade | Verificação |
 | :--- | :--- | :--- |
-| Browser / BFF | Cookie Phantom `sovereign_iam_sid` | `/t/{slug}/authn/me` ou introspecção |
-| RP OIDC clássico | JWT `EdDSA` de 3 partes | `GET /t/{slug}/.well-known/jwks.json` |
-| S2S, runner, agente | Token 4 partes `Ed25519+ML-DSA-65` | `iam-pqc-sdk` + `pqc-jwks.json` |
+| Browser / Hosted Login / BFF | Cookie Phantom `sovereign_iam_sid` (`SameSite=Lax`) | `/t/{slug}/authn/me` ou `/oauth2/userinfo` |
+| RP OIDC clássico / APIs | JWS `Ed25519`/`EdDSA` de 3 partes (`at+jwt`) | `GET /t/{slug}/.well-known/jwks.json` |
+| S2S, runner, agente (Auth 2027) | JWS 3 partes **RFC 10073** / **`AKP`** + **`DPoP` `< 8 KB`** (e 4 partes legado) | `iam-pqc-sdk` / Go `circl` + `pqc-jwks.json` |
 
 Não coloque JWT em `localStorage`. Não coloque assinatura `ML-DSA-65` em cookie. Detalhe em [split-token-phantom-eddsa-hibrido](../04-criptografia-pos-quantica/split-token-phantom-eddsa-hibrido.md).
 
@@ -111,8 +111,8 @@ O ticket é de uso único. Replay devolve `409 NONCE_REPLAY_DETECTED`. Sem ticke
 - Não operar IdP paralelo com senha local da aplicação.
 - Não persistir JWT em `localStorage`.
 - Não habilitar auto-merge por e-mail mutável (`422 AUTO_MERGE_FORBIDDEN`).
-- Não serializar `ML-DSA-65` dentro de cookie HTTP.
-- Não tratar o Salus como UI de login hospedada nesta release.
+- Não enviar `id_token` (`token_use: "id"`) como `Bearer` de API.
+- Não serializar `ML-DSA-65` dentro de cookie HTTP nem empilhar `at+jwt` PQC + `DPoP` `ML-DSA-65` acima de `8.192 B`.
 
 ## Próximo passo
 
