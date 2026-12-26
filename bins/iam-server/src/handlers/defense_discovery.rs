@@ -1,20 +1,22 @@
 use std::sync::Arc;
 
 use axum::Json;
-use axum::extract::{Extension, Path, State};
+use axum::extract::{Extension, State};
 use axum::http::HeaderMap;
 use bc_bot_defense::{
     ClientCapability, DefenseProof, IssueChallengeInput, ProtectedAction, VerifyProofInput,
 };
 use chrono::Utc;
 use kernel_observability::HttpApiError;
-use kernel_pqc::{PqcJwksDocument, SUITE_SIG_HYBRID, StandardJwksDocument};
 use kernel_types::KernelError;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::auth_extract::{
     PeerClientIp, extract_client_ip, extract_correlation_id, extract_tls_pqc_signal,
+};
+pub use crate::handlers::oidc_discovery::{
+    OidcDiscoveryDoc, get_oidc_discovery, get_pqc_jwks, get_standard_jwks,
 };
 use crate::state::IamAppState;
 
@@ -66,21 +68,6 @@ pub struct DefenseVerifyRespDto {
     pub verified_tier: String,
     pub single_use: bool,
     pub expires_at: chrono::DateTime<chrono::Utc>,
-}
-
-#[derive(Debug, Serialize)]
-pub struct OidcDiscoveryDoc {
-    pub issuer: String,
-    pub authorization_endpoint: String,
-    pub token_endpoint: String,
-    pub pushed_authorization_request_endpoint: String,
-    pub introspection_endpoint: String,
-    pub revocation_endpoint: String,
-    pub jwks_uri: String,
-    pub pqc_jwks_uri: String,
-    pub code_challenge_methods_supported: Vec<&'static str>,
-    pub id_token_signing_alg_values_supported: Vec<&'static str>,
-    pub token_exchange_pqc_suites_supported: Vec<&'static str>,
 }
 
 fn parse_capability(raw: &str) -> Option<ClientCapability> {
@@ -223,69 +210,4 @@ pub async fn verify_defense_proof(
         single_use: verified.single_use,
         expires_at: verified.expires_at,
     }))
-}
-
-pub async fn get_oidc_discovery(
-    State(state): State<Arc<IamAppState>>,
-    headers: HeaderMap,
-    Path(tenant_slug): Path<String>,
-) -> Result<Json<OidcDiscoveryDoc>, HttpApiError> {
-    let cid = extract_correlation_id(None, &headers);
-    let tenant = state
-        .tenant_repo
-        .find_tenant_by_slug(&tenant_slug)
-        .await
-        .map_err(|e| HttpApiError::new(e, cid))?
-        .ok_or_else(|| {
-            HttpApiError::new(
-                KernelError::NotFound(format!("tenant '{tenant_slug}' not found")),
-                cid,
-            )
-        })?;
-    let base = format!(
-        "{}/t/{}",
-        state.config.issuer_base_url.trim_end_matches('/'),
-        tenant.slug
-    );
-    Ok(Json(OidcDiscoveryDoc {
-        issuer: base.clone(),
-        authorization_endpoint: format!("{base}/oauth2/authorize"),
-        token_endpoint: format!("{base}/oauth2/token"),
-        pushed_authorization_request_endpoint: format!("{base}/oauth2/par"),
-        introspection_endpoint: format!("{base}/oauth2/introspect"),
-        revocation_endpoint: format!("{base}/oauth2/revoke"),
-        jwks_uri: format!("{base}/.well-known/jwks.json"),
-        pqc_jwks_uri: format!("{base}/.well-known/pqc-jwks.json"),
-        code_challenge_methods_supported: vec!["S256"],
-        id_token_signing_alg_values_supported: vec!["EdDSA"],
-        token_exchange_pqc_suites_supported: vec![SUITE_SIG_HYBRID],
-    }))
-}
-
-pub async fn get_standard_jwks(
-    State(state): State<Arc<IamAppState>>,
-    headers: HeaderMap,
-    Path(tenant_slug): Path<String>,
-) -> Result<Json<StandardJwksDocument>, HttpApiError> {
-    let cid = extract_correlation_id(None, &headers);
-    let doc = state
-        .tenant_service
-        .serve_standard_jwks(&tenant_slug)
-        .await
-        .map_err(|e| HttpApiError::new(e, cid))?;
-    Ok(Json(doc))
-}
-
-pub async fn get_pqc_jwks(
-    State(state): State<Arc<IamAppState>>,
-    headers: HeaderMap,
-    Path(tenant_slug): Path<String>,
-) -> Result<Json<PqcJwksDocument>, HttpApiError> {
-    let cid = extract_correlation_id(None, &headers);
-    let doc = state
-        .tenant_service
-        .serve_pqc_jwks(&tenant_slug)
-        .await
-        .map_err(|e| HttpApiError::new(e, cid))?;
-    Ok(Json(doc))
 }

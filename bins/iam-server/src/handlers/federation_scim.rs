@@ -4,7 +4,9 @@ use axum::Json;
 use axum::extract::{Extension, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use bc_authn_oidc::{NewPhantomSession, build_phantom_set_cookie_header, sha256_hex_digest};
+use bc_authn_oidc::{
+    NewPhantomSession, build_phantom_set_cookie_header_with_policy, sha256_hex_digest,
+};
 use bc_bot_defense::ProtectedAction;
 use bc_federation_scim::{
     CreateIdentityProviderInput, FederatedExchangeInput, IdentityProviderRecord, ProviderKind,
@@ -205,7 +207,7 @@ pub async fn exchange_federated_assertion(
         .await
         .map_err(|e| HttpApiError::new(e, cid))?;
     let set_cookie =
-        build_phantom_set_cookie_header(&raw_token, ttl).map_err(|e| HttpApiError::new(e, cid))?;
+        build_phantom_set_cookie_header_with_policy(&raw_token, ttl, state.config.cookie_secure());
     let mfa_totp_enabled = state
         .authn_repo
         .find_principal_by_id(tenant.id, outcome.principal_id)

@@ -5,7 +5,7 @@ use axum::extract::{Extension, Path, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use bc_audit_worm::AuditEventCategory;
-use bc_authn_oidc::{LoginInput, PHANTOM_SESSION_COOKIE_NAME, RegisterInput};
+use bc_authn_oidc::{LoginInput, RegisterInput, build_phantom_set_cookie_header_with_policy};
 use bc_bot_defense::ProtectedAction;
 use chrono::Utc;
 use kernel_observability::HttpApiError;
@@ -204,8 +204,13 @@ pub async fn login_local_principal(
             transport_pqc_suite: outcome.cookie.session.transport_pqc_suite,
         },
     };
+    let set_cookie = build_phantom_set_cookie_header_with_policy(
+        &outcome.cookie.raw_token,
+        i64::from(tenant.session_ttl_seconds),
+        state.config.cookie_secure(),
+    );
     let mut resp = (StatusCode::OK, Json(body)).into_response();
-    if let Ok(hv) = http::HeaderValue::from_str(&outcome.cookie.set_cookie_header) {
+    if let Ok(hv) = http::HeaderValue::from_str(&set_cookie) {
         resp.headers_mut().insert(header::SET_COOKIE, hv);
     }
     Ok(resp)
@@ -226,9 +231,8 @@ pub async fn logout_session(
             .await
             .map_err(|e| HttpApiError::new(e, cid))?;
     }
-    let clear_cookie = format!(
-        "{PHANTOM_SESSION_COOKIE_NAME}=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0"
-    );
+    let clear_cookie =
+        build_phantom_set_cookie_header_with_policy("", 0, state.config.cookie_secure());
     let mut resp = StatusCode::NO_CONTENT.into_response();
     if let Ok(hv) = http::HeaderValue::from_str(&clear_cookie) {
         resp.headers_mut().insert(header::SET_COOKIE, hv);

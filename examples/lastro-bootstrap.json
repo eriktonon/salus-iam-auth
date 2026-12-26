@@ -1,0 +1,81 @@
+{
+  "root": {
+    "org_name": "Salus Sovereign Identity Authority",
+    "tenant_slug": "root",
+    "admin_email": "root-admin@salus.example.internal",
+    "admin_display_name": "Salus Root PQC Administrator",
+    "admin_password": null
+  },
+  "tenant": {
+    "slug": "lastro",
+    "display_name": "Lastro Sovereign Ledger & Treasury",
+    "allow_self_registration": false,
+    "session_ttl_seconds": 28800,
+    "bot_defense_mode": "sovereign_lan_offline"
+  },
+  "oidc_web_app": {
+    "name": "Lastro Web Console & BFF",
+    "app_kind": "confidential_web",
+    "redirect_uris": [
+      "http://127.0.0.1:8250/api/v1/auth/callback",
+      "http://127.0.0.1:8251/api/v1/auth/callback"
+    ],
+    "allowed_grant_types": [
+      "authorization_code",
+      "refresh_token",
+      "urn:ietf:params:oauth:grant-type:token-exchange"
+    ],
+    "allowed_scopes": [
+      "openid",
+      "profile",
+      "email",
+      "lastro:admin",
+      "lastro:approver"
+    ],
+    "require_dpop": false,
+    "first_party_skip_consent": true
+  },
+  "s2s_pqc_app": {
+    "name": "Lastro Autonomous PQC Settlement Agent",
+    "app_kind": "s2s_pqc_service",
+    "redirect_uris": [],
+    "allowed_grant_types": [
+      "client_credentials",
+      "urn:ietf:params:oauth:grant-type:token-exchange"
+    ],
+    "allowed_scopes": [
+      "openid",
+      "lastro:agent",
+      "lastro:job:run",
+      "lastro:asset:*",
+      "lastro:approver",
+      "iam:authz:check"
+    ],
+    "require_dpop": true,
+    "first_party_skip_consent": true,
+    "default_audience": "lastro-api",
+    "default_scope": "lastro:job:run lastro:asset:<asset_id>"
+  },
+  "users": [
+    {
+      "email": "admin@lastro.example.internal",
+      "display_name": "Lastro Platform Administrator",
+      "role": "admin",
+      "permissions": [
+        "iam:admin",
+        "lastro:admin",
+        "lastro:approver"
+      ],
+      "password": null
+    },
+    {
+      "email": "approver@lastro.example.internal",
+      "display_name": "Lastro Quorum Approver",
+      "role": "operator",
+      "permissions": [
+        "lastro:approver"
+      ],
+      "password": null
+    }
+  ]
+}

@@ -4,7 +4,9 @@ use axum::Json;
 use axum::extract::{Extension, Path, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use bc_authn_oidc::{PasskeyAuthFinishInput, PasskeyRegisterFinishInput};
+use bc_authn_oidc::{
+    PasskeyAuthFinishInput, PasskeyRegisterFinishInput, build_phantom_set_cookie_header_with_policy,
+};
 use chrono::Utc;
 use kernel_observability::HttpApiError;
 use kernel_types::KernelError;
@@ -196,8 +198,13 @@ pub async fn finish_passkey_auth(
             transport_pqc_suite: cookie.session.transport_pqc_suite,
         },
     };
+    let set_cookie = build_phantom_set_cookie_header_with_policy(
+        &cookie.raw_token,
+        i64::from(tenant.session_ttl_seconds),
+        state.config.cookie_secure(),
+    );
     let mut resp = (StatusCode::OK, Json(body)).into_response();
-    if let Ok(hv) = http::HeaderValue::from_str(&cookie.set_cookie_header) {
+    if let Ok(hv) = http::HeaderValue::from_str(&set_cookie) {
         resp.headers_mut().insert(header::SET_COOKIE, hv);
     }
     Ok(resp)

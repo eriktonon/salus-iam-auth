@@ -1,4 +1,6 @@
-#![forbid(unsafe_code)]
+#![deny(unsafe_code, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::time::Duration;
 
 use iam_server::server_runtime::{load_optional_pqc_tls_acceptor, serve_router_auto};
 use iam_server::{
@@ -15,7 +17,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let state = if let Some(ref db_url) = cfg.database_url {
         let pool = PgPoolOptions::new()
-            .max_connections(20)
+            .max_connections(cfg.db_max_conns)
+            .min_connections(cfg.db_min_conns)
+            .acquire_timeout(Duration::from_millis(cfg.db_acquire_timeout_ms))
+            .idle_timeout(Duration::from_secs(cfg.db_idle_timeout_secs))
             .connect(db_url)
             .await?;
         IamAppState::from_postgres(cfg.clone(), pool)?
@@ -39,6 +44,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         http_bind = %cfg.http_bind,
         grpc_bind = %cfg.grpc_bind,
         metrics_bind = %cfg.metrics_bind,
+        db_max_conns = cfg.db_max_conns,
+        vault_mode = %cfg.vault_mode,
         tls_pqc_enabled = tls_acceptor.is_some(),
         pqc_kat_verified = state.kat_report.verified,
         "sovereign-iam server booted fail-closed"

@@ -1,6 +1,5 @@
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::time::Duration;
 
 use bc_audit_worm::{
     AuditLedgerRepository, InMemoryAuditLedgerRepository, PgAuditLedgerRepository,
@@ -25,27 +24,36 @@ use bc_federation_scim::{
 use bc_tenants::{
     InMemoryTenantRepository, PgTenantRepository, TenantLifecycleService, TenantRepository,
 };
-use kernel_http_guard::SovereignLanClient;
 use kernel_observability::PrometheusMetricsRegistry;
 use kernel_outbox::{InMemoryOutboxRepository, OutboxPort, PostgresOutboxRepository};
-use kernel_pqc::{CryptoSuiteRegistry, KatReport, MlKemVariant, verify_nist_kats};
+use kernel_pqc::{CryptoSuiteRegistry, KatReport, verify_nist_kats};
 use kernel_types::KernelError;
-use kernel_vault::{
-    HttpKvVaultAdapter, HttpKvVaultConfig, InMemorySecretStore, PqcEnvelopeVault, SecretStorePort,
-};
+use kernel_vault::{PqcEnvelopeVault, SecretStorePort};
 use sqlx::PgPool;
+use zeroize::Zeroizing;
 
+use crate::auth_dpop::{DPOP_JTI_CACHE_MAX_ENTRIES, DPOP_JTI_TTL_SECS, DpopJtiReplayCache};
 use crate::bridges::{ServerDirectoryOffboardingBridge, ServerTenantOAuthBridge};
 pub use crate::config::IamServerConfig;
+use crate::state_vault::{
+    ConfiguredRiskPolicyAdapter, build_envelope_vault_and_worm_pub, build_secret_store,
+    derive_csrf_secret,
+};
+use crate::ui::ParPreviewCache;
 
 /// Shared application state injected into Axum (`:8460`, `:8462`) and gRPC (`:8461`).
-/// Zero `SLH-DSA` WORM anchoring state lives here (`AD-10`, `[F-04]`).
+/// Zero `SLH-DSA` WORM private signing key lives here (`AD-10`, `[F-04]`).
 pub struct IamAppState {
     pub config: IamServerConfig,
     pub kat_report: KatReport,
     pub suite_registry: CryptoSuiteRegistry,
+    pub worm_slh_dsa_pub_b64u: String,
     pub metrics: Arc<PrometheusMetricsRegistry>,
     pub pg_pool: Option<PgPool>,
+    pub argon2: Arc<Argon2Bulkhead>,
+    pub dpop_replay: Arc<DpopJtiReplayCache>,
+    pub par_previews: Arc<ParPreviewCache>,
+    pub csrf_secret: Arc<Zeroizing<[u8; 32]>>,
     pub secret_store: Arc<dyn SecretStorePort>,
     pub envelope_vault: Arc<PqcEnvelopeVault>,
     pub outbox: Arc<dyn OutboxPort>,
@@ -66,7 +74,6 @@ pub struct IamAppState {
 }
 
 impl IamAppState {
-    /// Builds a fail-closed NIST KAT-verified in-memory `IamAppState` for deterministic E2E tests.
     pub fn new_in_memory(
         issuer_base_url: &str,
         rp_id: &str,
@@ -76,9 +83,20 @@ impl IamAppState {
         Self::new_in_memory_with_config(cfg)
     }
 
-    /// Builds an in-memory `IamAppState` with custom `IamServerConfig` (e.g. deterministic KEK, proxy policies, or prod checks).
     pub fn new_in_memory_with_config(cfg: IamServerConfig) -> Result<Arc<Self>, KernelError> {
-        let argon2 = Arc::new(Argon2Bulkhead::fast_test_default(8, 250)?);
+        let argon2 = if cfg.is_test() {
+            Arc::new(Argon2Bulkhead::fast_test_default(
+                cfg.argon2_max_concurrent,
+                cfg.argon2_acquire_timeout_ms,
+            )?)
+        } else {
+            Arc::new(Argon2Bulkhead::new(
+                cfg.argon2_max_concurrent,
+                cfg.argon2_acquire_timeout_ms,
+                cfg.argon2_memory_kib,
+                cfg.argon2_iterations,
+            )?)
+        };
         Self::assemble(
             cfg,
             None,
@@ -95,10 +113,14 @@ impl IamAppState {
         )
     }
 
-    /// Builds a fail-closed NIST KAT-verified PostgreSQL 16 `IamAppState`.
     pub fn from_postgres(cfg: IamServerConfig, pool: PgPool) -> Result<Arc<Self>, KernelError> {
         let pg_def = Arc::new(PgDefenseRepository::new(pool.clone()));
-        let argon2 = Arc::new(Argon2Bulkhead::production_default()?);
+        let argon2 = Arc::new(Argon2Bulkhead::new(
+            cfg.argon2_max_concurrent,
+            cfg.argon2_acquire_timeout_ms,
+            cfg.argon2_memory_kib,
+            cfg.argon2_iterations,
+        )?);
         Self::assemble(
             cfg,
             Some(pool.clone()),
@@ -125,7 +147,7 @@ impl IamAppState {
         authn_repo: Arc<dyn AuthnRepository>,
         replay_store: Arc<dyn bc_bot_defense::NonceReplayStorePort>,
         device_registry: Arc<dyn DeviceKeyRegistryPort>,
-        risk_policy_repo: Arc<dyn RiskPolicyRepositoryPort>,
+        raw_risk_policy_repo: Arc<dyn RiskPolicyRepositoryPort>,
         fed_repo: Arc<dyn FederationRepository>,
         authz_repo: Arc<dyn AuthzRepository>,
         audit_repo: Arc<dyn AuditLedgerRepository>,
@@ -142,55 +164,12 @@ impl IamAppState {
             .pqc_kat_verified
             .store(kat_report.verified, Ordering::Relaxed);
 
-        let vault_ref_uri = format!(
-            "vault://{}/kek-01",
-            config.vault_kek_mount.trim_matches('/')
-        );
-        let envelope_vault = match config.resolve_pqc_master_seed()? {
-            Some(seed) => Arc::new(
-                PqcEnvelopeVault::from_master_seed(
-                    "kek-root-01",
-                    vault_ref_uri,
-                    MlKemVariant::MlKem768,
-                    &seed,
-                )
-                .map_err(|e| KernelError::Internal(e.to_string()))?,
-            ),
-            None if config.is_test() => Arc::new(
-                PqcEnvelopeVault::generate("kek-root-01", vault_ref_uri, MlKemVariant::MlKem768)
-                    .map_err(|e| KernelError::Internal(e.to_string()))?,
-            ),
-            None => {
-                return Err(KernelError::ServiceUnavailable(
-                    "deterministic IAM_PQC_MASTER_SEED_HEX (or Vault KEK) required outside IAM_ENV=test"
-                        .to_owned(),
-                ));
-            }
-        };
+        let (envelope_vault, worm_slh_dsa_pub_b64u) = build_envelope_vault_and_worm_pub(&config)?;
+        let secret_store = build_secret_store(&config, envelope_vault.clone())?;
 
-        let secret_store: Arc<dyn SecretStorePort> = if let (Some(v_url), Some(v_tok)) =
-            (&config.vault_url, &config.vault_token)
-        {
-            let timeout = Duration::from_millis(config.vault_timeout_ms.clamp(200, 5_000));
-            let lan_client = SovereignLanClient::new(Vec::new(), Vec::new(), None, false, timeout)
-                .map_err(|e| KernelError::ServiceUnavailable(e.to_string()))?;
-            let adapter = HttpKvVaultAdapter::new(
-                HttpKvVaultConfig {
-                    base_url: v_url.clone(),
-                    bearer_token: v_tok.clone(),
-                    request_timeout: timeout,
-                },
-                lan_client,
-                envelope_vault.clone(),
-            )
-            .map_err(|e| KernelError::ServiceUnavailable(e.to_string()))?;
-            Arc::new(adapter)
-        } else {
-            Arc::new(InMemorySecretStore::new(envelope_vault.clone()))
-        };
-
-        let hmac_authority = match config.resolve_hmac_secret()? {
-            Some(secret) => Arc::new(HmacChallengeAuthority::from_secret(&secret)?),
+        let raw_hmac = config.resolve_hmac_secret()?;
+        let hmac_authority = match raw_hmac.as_ref() {
+            Some(secret) => Arc::new(HmacChallengeAuthority::from_secret(secret)?),
             None if config.is_test() => Arc::new(HmacChallengeAuthority::generate()),
             None => {
                 return Err(KernelError::ServiceUnavailable(
@@ -199,20 +178,40 @@ impl IamAppState {
                 ));
             }
         };
+        let csrf_secret = derive_csrf_secret(raw_hmac.as_deref().map(Vec::as_slice))?;
 
-        let tenant_service = Arc::new(TenantLifecycleService::new(
-            tenant_repo.clone(),
-            envelope_vault.clone(),
+        let plain_http_nonprod = !config.is_production()
+            && !config.is_test()
+            && !config.tls_enabled
+            && !config.trust_proxy_headers;
+        let risk_policy_repo: Arc<dyn RiskPolicyRepositoryPort> =
+            Arc::new(ConfiguredRiskPolicyAdapter {
+                inner: raw_risk_policy_repo,
+                tier0_rps_override: config.bot_tier0_rps_limit,
+                tier2_timeout_override: config.bot_tier2_timeout_ms,
+                disable_pqc_tls_on_plain_http_nonprod: plain_http_nonprod,
+            });
+
+        let authz_engine = Arc::new(AuthzEngine::new(
+            authz_repo,
+            Arc::new(ZookieDecisionCache::new(8_192)),
+            outbox.clone(),
         ));
-        let authn_service = Arc::new(AuthnService::new(authn_repo.clone(), argon2));
+        let tenant_service = Arc::new(
+            TenantLifecycleService::new(tenant_repo.clone(), envelope_vault.clone())
+                .with_allow_http_redirect_uris(!config.is_production()),
+        );
+        let authn_service = Arc::new(AuthnService::new(authn_repo.clone(), argon2.clone()));
         let passkey_service = Arc::new(PasskeyService::new(authn_repo.clone()));
         let oauth_bridge = Arc::new(ServerTenantOAuthBridge {
             tenant_repo: tenant_repo.clone(),
+            authn_repo: authn_repo.clone(),
+            authz_engine: authz_engine.clone(),
+            argon2: argon2.clone(),
             envelope_vault: envelope_vault.clone(),
             issuer_base_url: config.issuer_base_url.clone(),
         });
         let oauth_service = Arc::new(OAuth21Service::new(authn_repo.clone(), oauth_bridge));
-
         let bot_defense: Arc<dyn BotDefensePort> = Arc::new(BotDefenseService::new(
             hmac_authority,
             Arc::new(SlidingWindowRateLimiter::new(16_384)),
@@ -221,12 +220,6 @@ impl IamAppState {
             risk_policy_repo.clone(),
             None,
             Arc::new(Tier2CircuitBreaker::new(3, 30)),
-        ));
-
-        let authz_engine = Arc::new(AuthzEngine::new(
-            authz_repo,
-            Arc::new(ZookieDecisionCache::new(8_192)),
-            outbox.clone(),
         ));
         let dir_bridge = Arc::new(ServerDirectoryOffboardingBridge {
             authn_repo: authn_repo.clone(),
@@ -249,8 +242,16 @@ impl IamAppState {
             config,
             kat_report,
             suite_registry: CryptoSuiteRegistry::sovereign_default(false),
+            worm_slh_dsa_pub_b64u,
             metrics,
             pg_pool,
+            argon2,
+            dpop_replay: Arc::new(DpopJtiReplayCache::new(
+                DPOP_JTI_CACHE_MAX_ENTRIES,
+                DPOP_JTI_TTL_SECS,
+            )),
+            par_previews: Arc::new(ParPreviewCache::new(16_384)),
+            csrf_secret,
             secret_store,
             envelope_vault,
             outbox,

@@ -1,4 +1,4 @@
-#![forbid(unsafe_code)]
+#![deny(unsafe_code, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
 //! Background Composition Root (`iam-worker`):
@@ -8,28 +8,25 @@
 //! 4. Expired nonces, sessions, OAuth codes & inbox deduplication garbage collector.
 
 pub mod config;
+pub mod probes;
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use axum::routing::get;
-use axum::{Json, Router};
 use bc_audit_worm::{
     AuditLedgerRepository, InMemoryAuditLedgerRepository, PgAuditLedgerRepository,
     WormBatchAnchoringService,
 };
-use http::{StatusCode, header};
-use kernel_observability::{HealthResponse, PrometheusMetricsRegistry, ReadyResponse};
+use kernel_observability::PrometheusMetricsRegistry;
 use kernel_outbox::{
     InMemoryOutboxRepository, OutboxPort, PostgresOutboxRepository, reclaim_stale_leases,
 };
-use kernel_pqc::{
-    HybridSigner, KatReport, SUITE_ANCHOR_SLH, SUITE_SIG_HYBRID, WormAnchorSigner, verify_nist_kats,
-};
+use kernel_pqc::{HybridSigner, KatReport, WormAnchorSigner, verify_nist_kats};
 use kernel_types::KernelError;
 use sqlx::PgPool;
 
 pub use config::IamWorkerConfig;
+pub use probes::build_worker_probe_router;
 
 #[derive(Debug, Clone, Default)]
 pub struct WorkerTickSummary {
@@ -41,6 +38,9 @@ pub struct WorkerTickSummary {
 pub struct IamWorkerEngine {
     pub worker_id: String,
     pub outbox_batch_size: u32,
+    pub worm_anchor_batch_events: u32,
+    pub worm_anchor_interval_secs: u64,
+    pub worm_slh_dsa_pub_b64u: String,
     pub kat_report: KatReport,
     pub metrics: Arc<PrometheusMetricsRegistry>,
     pub pg_pool: Option<PgPool>,
@@ -55,7 +55,7 @@ impl IamWorkerEngine {
         audit_repo: Arc<dyn AuditLedgerRepository>,
         pg_pool: Option<PgPool>,
     ) -> Result<Arc<Self>, KernelError> {
-        Self::new_with_ports_and_seed(worker_id, outbox, audit_repo, pg_pool, None, 50)
+        Self::new_with_ports_and_limits(worker_id, outbox, audit_repo, pg_pool, None, 50, 1_000, 60)
     }
 
     pub fn new_with_ports_and_seed(
@@ -65,6 +65,29 @@ impl IamWorkerEngine {
         pg_pool: Option<PgPool>,
         master_seed: Option<&[u8]>,
         outbox_batch_size: u32,
+    ) -> Result<Arc<Self>, KernelError> {
+        Self::new_with_ports_and_limits(
+            worker_id,
+            outbox,
+            audit_repo,
+            pg_pool,
+            master_seed,
+            outbox_batch_size,
+            1_000,
+            60,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_with_ports_and_limits(
+        worker_id: impl Into<String>,
+        outbox: Arc<dyn OutboxPort>,
+        audit_repo: Arc<dyn AuditLedgerRepository>,
+        pg_pool: Option<PgPool>,
+        master_seed: Option<&[u8]>,
+        outbox_batch_size: u32,
+        worm_anchor_batch_events: u32,
+        worm_anchor_interval_secs: u64,
     ) -> Result<Arc<Self>, KernelError> {
         let kat_report =
             verify_nist_kats().map_err(|e| KernelError::ServiceUnavailable(e.to_string()))?;
@@ -91,10 +114,14 @@ impl IamWorkerEngine {
                 Arc::new(WormAnchorSigner::generate("worker-worm-slh-01")),
             ),
         };
+        let worm_slh_dsa_pub_b64u = slh.public_key_b64u();
         let worm_service = Arc::new(WormBatchAnchoringService::new(audit_repo, hybrid, slh));
         Ok(Arc::new(Self {
             worker_id: worker_id.into(),
             outbox_batch_size: outbox_batch_size.clamp(1, 500),
+            worm_anchor_batch_events: worm_anchor_batch_events.clamp(1, 5_000),
+            worm_anchor_interval_secs: worm_anchor_interval_secs.clamp(1, 3_600),
+            worm_slh_dsa_pub_b64u,
             kat_report,
             metrics,
             pg_pool,
@@ -112,6 +139,20 @@ impl IamWorkerEngine {
         )
     }
 
+    pub fn new_in_memory_with_config(cfg: &IamWorkerConfig) -> Result<Arc<Self>, KernelError> {
+        let seed = cfg.resolve_pqc_master_seed()?;
+        Self::new_with_ports_and_limits(
+            cfg.worker_id.clone(),
+            Arc::new(InMemoryOutboxRepository::new()),
+            Arc::new(InMemoryAuditLedgerRepository::new()),
+            None,
+            seed.as_deref().map(Vec::as_slice),
+            cfg.outbox_batch_size,
+            cfg.worm_anchor_batch_events,
+            cfg.worm_anchor_interval_secs,
+        )
+    }
+
     pub fn from_postgres_with_config(
         cfg: &IamWorkerConfig,
         pool: PgPool,
@@ -119,17 +160,19 @@ impl IamWorkerEngine {
         let seed = cfg.resolve_pqc_master_seed()?;
         let outbox = Arc::new(PostgresOutboxRepository::new(pool.clone()));
         let audit = Arc::new(PgAuditLedgerRepository::new(pool.clone()));
-        Self::new_with_ports_and_seed(
+        Self::new_with_ports_and_limits(
             cfg.worker_id.clone(),
             outbox,
             audit,
             Some(pool),
             seed.as_deref().map(Vec::as_slice),
             cfg.outbox_batch_size,
+            cfg.worm_anchor_batch_events,
+            cfg.worm_anchor_interval_secs,
         )
     }
 
-    pub async fn run_single_tick(&self) -> Result<WorkerTickSummary, KernelError> {
+    pub async fn drain_outbox_tick(&self) -> Result<u64, KernelError> {
         if let Some(ref pool) = self.pg_pool {
             let _ = reclaim_stale_leases(pool, 60).await;
         }
@@ -147,8 +190,14 @@ impl IamWorkerEngine {
         self.metrics
             .outbox_pending_events
             .store(lag, Ordering::Relaxed);
+        Ok(published)
+    }
 
-        let anchored = self.worm_service.anchor_pending_batches(256).await?;
+    pub async fn anchor_worm_and_gc_tick(&self) -> Result<(u64, u64), KernelError> {
+        let anchored = self
+            .worm_service
+            .anchor_pending_batches(self.worm_anchor_batch_events)
+            .await?;
         let batches_count = u64::try_from(anchored.len()).unwrap_or(0);
         if batches_count > 0 {
             self.metrics
@@ -156,82 +205,19 @@ impl IamWorkerEngine {
                 .fetch_add(batches_count, Ordering::Relaxed);
         }
         let gc_purged_rows = match self.pg_pool.as_ref() {
-            Some(pool) => run_postgres_gc(pool).await,
+            Some(pool) => probes::run_postgres_gc(pool).await,
             None => 0,
         };
+        Ok((batches_count, gc_purged_rows))
+    }
+
+    pub async fn run_single_tick(&self) -> Result<WorkerTickSummary, KernelError> {
+        let outbox_published = self.drain_outbox_tick().await?;
+        let (worm_batches_anchored, gc_purged_rows) = self.anchor_worm_and_gc_tick().await?;
         Ok(WorkerTickSummary {
-            outbox_published: published,
-            worm_batches_anchored: batches_count,
+            outbox_published,
+            worm_batches_anchored,
             gc_purged_rows,
         })
     }
-}
-
-async fn run_postgres_gc(pool: &PgPool) -> u64 {
-    let mut total = 0u64;
-    for sql in [
-        "DELETE FROM defense.consumed_nonces WHERE expires_at < NOW()",
-        "DELETE FROM authn.sessions WHERE expires_at < NOW() - INTERVAL '1 day'",
-        "DELETE FROM authn.par_requests WHERE expires_at < NOW() - INTERVAL '1 hour'",
-        "DELETE FROM authn.authorization_codes WHERE expires_at < NOW() - INTERVAL '1 hour'",
-        "DELETE FROM authn.revoked_hybrid_jtis WHERE expires_at < NOW()",
-        "DELETE FROM authz.tuples WHERE expires_at IS NOT NULL AND expires_at < NOW()",
-        "DELETE FROM kernel.inbox_dedup WHERE expires_at < NOW()",
-    ] {
-        if let Ok(res) = sqlx::query(sql).execute(pool).await {
-            total = total.saturating_add(res.rows_affected());
-        }
-    }
-    total
-}
-
-pub fn build_worker_probe_router(engine: Arc<IamWorkerEngine>) -> Router {
-    Router::new()
-        .route(
-            "/health",
-            get({
-                let e = engine.clone();
-                move || async move {
-                    Json(HealthResponse {
-                        status: "ok".to_owned(),
-                        service: "sovereign-iam-worker".to_owned(),
-                        version: env!("CARGO_PKG_VERSION").to_owned(),
-                        pqc_kat_verified: e.kat_report.verified,
-                        active_suites: vec![
-                            SUITE_SIG_HYBRID.to_owned(),
-                            SUITE_ANCHOR_SLH.to_owned(),
-                        ],
-                    })
-                }
-            }),
-        )
-        .route(
-            "/ready",
-            get({
-                let e = engine.clone();
-                move || async move {
-                    let lag = e.outbox.pending_lag().await.unwrap_or(0);
-                    Json(ReadyResponse {
-                        ready: e.kat_report.verified,
-                        pqc_kat_verified: e.kat_report.verified,
-                        postgres_ok: true,
-                        vault_ok: true,
-                        outbox_lag_events: lag,
-                    })
-                }
-            }),
-        )
-        .route(
-            "/metrics",
-            get(move || async move {
-                (
-                    StatusCode::OK,
-                    [(
-                        header::CONTENT_TYPE,
-                        "text/plain; version=0.0.4; charset=utf-8",
-                    )],
-                    engine.metrics.render_prometheus_text(),
-                )
-            }),
-        )
 }

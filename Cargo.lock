@@ -219,7 +219,7 @@ checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
 name = "bc-audit-worm"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -238,7 +238,7 @@ dependencies = [
 
 [[package]]
 name = "bc-authn-oidc"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "argon2",
  "async-trait",
@@ -262,7 +262,7 @@ dependencies = [
 
 [[package]]
 name = "bc-authz-zanzibar"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -279,7 +279,7 @@ dependencies = [
 
 [[package]]
 name = "bc-bot-defense"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -303,7 +303,7 @@ dependencies = [
 
 [[package]]
 name = "bc-federation-scim"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -322,7 +322,7 @@ dependencies = [
 
 [[package]]
 name = "bc-tenants"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "argon2",
  "async-trait",
@@ -836,9 +836,9 @@ dependencies = [
 
 [[package]]
 name = "fips204"
-version = "0.5.1"
+version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2b675bfcea7ac5503b568793bca3738d270e360390be5627b3798e1b31ce17a9"
+checksum = "686fa7143ab7926c3e84a2bbe09714e91c21712da1ad03797faf7d5c6ce5e16f"
 dependencies = [
  "rand_core 0.6.4",
  "sha3",
@@ -1299,7 +1299,7 @@ dependencies = [
 
 [[package]]
 name = "iam-pqc-sdk"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -1308,12 +1308,13 @@ dependencies = [
  "kernel-types",
  "serde",
  "serde_json",
+ "subtle",
  "thiserror",
 ]
 
 [[package]]
 name = "iam-server"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -1326,11 +1327,13 @@ dependencies = [
  "bc-tenants",
  "chrono",
  "hex",
+ "hmac 0.12.1",
  "http",
  "http-body-util",
  "hyper",
  "hyper-util",
  "iam-pqc-sdk",
+ "ipnet",
  "kernel-http-guard",
  "kernel-observability",
  "kernel-outbox",
@@ -1355,7 +1358,7 @@ dependencies = [
 
 [[package]]
 name = "iam-worker"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "axum",
  "bc-audit-worm",
@@ -1647,7 +1650,7 @@ dependencies = [
 
 [[package]]
 name = "kernel-http-guard"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "hex",
  "hickory-resolver",
@@ -1665,7 +1668,7 @@ dependencies = [
 
 [[package]]
 name = "kernel-observability"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "axum",
  "hex",
@@ -1673,6 +1676,8 @@ dependencies = [
  "kernel-pqc",
  "kernel-types",
  "serde",
+ "tokio",
+ "tower",
  "tracing",
  "tracing-subscriber",
  "uuid",
@@ -1680,7 +1685,7 @@ dependencies = [
 
 [[package]]
 name = "kernel-outbox"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1694,7 +1699,7 @@ dependencies = [
 
 [[package]]
 name = "kernel-pqc"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
@@ -1714,7 +1719,9 @@ dependencies = [
  "sha2 0.10.9",
  "sha3",
  "slh-dsa",
+ "subtle",
  "thiserror",
+ "uuid",
  "webpki-roots 1.0.12",
  "x25519-dalek",
  "zeroize",
@@ -1722,7 +1729,7 @@ dependencies = [
 
 [[package]]
 name = "kernel-types"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1732,15 +1739,18 @@ dependencies = [
 
 [[package]]
 name = "kernel-vault"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "async-trait",
+ "hex",
  "http",
  "kernel-http-guard",
  "kernel-pqc",
  "kernel-types",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
+ "subtle",
  "thiserror",
  "tokio",
  "zeroize",
@@ -2395,6 +2405,25 @@ name = "ryu"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
+
+[[package]]
+name = "salus-cli"
+version = "1.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "hex",
+ "iam-pqc-sdk",
+ "kernel-pqc",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha3",
+ "thiserror",
+ "tokio",
+ "uuid",
+ "zeroize",
+]
 
 [[package]]
 name = "scopeguard"

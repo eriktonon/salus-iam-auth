@@ -10,8 +10,14 @@ pub struct IamWorkerConfig {
     pub worker_id: String,
     pub metrics_bind: String,
     pub database_url: Option<String>,
+    pub db_max_conns: u32,
+    pub db_min_conns: u32,
+    pub db_acquire_timeout_ms: u64,
+    pub db_idle_timeout_secs: u64,
     pub poll_interval_ms: u64,
     pub outbox_batch_size: u32,
+    pub worm_anchor_interval_secs: u64,
+    pub worm_anchor_batch_events: u32,
     pub pqc_master_seed_hex: Option<Zeroizing<String>>,
     pub pqc_master_seed_file: Option<String>,
     pub vault_url: Option<String>,
@@ -44,6 +50,21 @@ impl IamWorkerConfig {
             })
             .unwrap_or_else(|| "127.0.0.1:8462".to_owned());
 
+        let db_max_conns = lookup_first(
+            &lookup,
+            &["IAM_WORKER_DB_MAX_CONNS", "IAM_DB_MAX_CONNECTIONS"],
+        )
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(8)
+        .clamp(1, 32);
+        let db_min_conns = lookup_first(
+            &lookup,
+            &["IAM_WORKER_DB_MIN_CONNS", "IAM_DB_MIN_CONNECTIONS"],
+        )
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(1)
+        .min(db_max_conns);
+
         Self {
             env_mode: lookup_first(&lookup, &["IAM_ENV"])
                 .unwrap_or_else(|| "development".to_owned())
@@ -52,12 +73,32 @@ impl IamWorkerConfig {
                 .unwrap_or_else(|| "iam-worker-01".to_owned()),
             metrics_bind,
             database_url: lookup_first(&lookup, &["DATABASE_URL", "IAM_DATABASE_URL"]),
+            db_max_conns,
+            db_min_conns,
+            db_acquire_timeout_ms: lookup_first(&lookup, &["IAM_DB_ACQUIRE_TIMEOUT_MS"])
+                .and_then(|v| v.parse::<u64>().ok())
+                .unwrap_or(1_500)
+                .clamp(100, 30_000),
+            db_idle_timeout_secs: lookup_first(&lookup, &["IAM_DB_IDLE_TIMEOUT_SECS"])
+                .and_then(|v| v.parse::<u64>().ok())
+                .unwrap_or(300)
+                .clamp(10, 3_600),
             poll_interval_ms: lookup_first(&lookup, &["IAM_OUTBOX_POLL_INTERVAL_MS"])
                 .and_then(|v| v.parse::<u64>().ok())
-                .unwrap_or(500),
+                .unwrap_or(500)
+                .clamp(100, 60_000),
             outbox_batch_size: lookup_first(&lookup, &["IAM_OUTBOX_BATCH_SIZE"])
                 .and_then(|v| v.parse::<u32>().ok())
-                .unwrap_or(32),
+                .unwrap_or(32)
+                .clamp(1, 500),
+            worm_anchor_interval_secs: lookup_first(&lookup, &["IAM_WORM_ANCHOR_INTERVAL_SECS"])
+                .and_then(|v| v.parse::<u64>().ok())
+                .unwrap_or(60)
+                .clamp(1, 3_600),
+            worm_anchor_batch_events: lookup_first(&lookup, &["IAM_WORM_ANCHOR_BATCH_EVENTS"])
+                .and_then(|v| v.parse::<u32>().ok())
+                .unwrap_or(1_000)
+                .clamp(1, 5_000),
             pqc_master_seed_hex: lookup_first(&lookup, &["IAM_PQC_MASTER_SEED_HEX"])
                 .map(Zeroizing::new),
             pqc_master_seed_file: lookup_first(&lookup, &["IAM_PQC_MASTER_SEED_FILE"]),

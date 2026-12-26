@@ -3,10 +3,11 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use bc_authn_oidc::PrincipalStatus;
 use bc_tenants::{build_pqc_jwks, build_standard_jwks};
 use chrono::Utc;
-use iam_pqc_sdk::{TokenVerificationOptions, verify_eddsa_oidc_jwt, verify_hybrid_pqc_token};
+use iam_pqc_sdk::{TokenVerificationOptions, verify_eddsa_oidc_jwt, verify_pqc_access_token};
 use kernel_observability::HttpApiError;
-use kernel_pqc::{SUITE_SIG_EDDSA, SUITE_SIG_HYBRID};
+use kernel_pqc::{SUITE_SIG_EDDSA, SUITE_SIG_HYBRID, SUITE_SIG_MLDSA65_AKP, SUITE_SIG_RFC10073};
 use kernel_types::{CorrelationId, KernelError, PrincipalId, TenantId};
+use subtle::ConstantTimeEq;
 use uuid::Uuid;
 
 use crate::auth_extract::ResolvedCaller;
@@ -19,28 +20,82 @@ pub(crate) async fn verify_bearer_caller(
     require_hybrid_pqc: bool,
     cid: CorrelationId,
 ) -> Result<ResolvedCaller, HttpApiError> {
-    let dot_count = raw_token.chars().filter(|c| *c == '.').count();
-    if require_hybrid_pqc && dot_count != 3 {
+    verify_token_caller(
+        state,
+        raw_token,
+        None,
+        expected_tenant,
+        require_hybrid_pqc,
+        cid,
+    )
+    .await
+}
+
+pub(crate) async fn verify_token_caller(
+    state: &IamAppState,
+    raw_token: &str,
+    presented_dpop_jkt: Option<&str>,
+    expected_tenant: Option<TenantId>,
+    require_hybrid_pqc: bool,
+    cid: CorrelationId,
+) -> Result<ResolvedCaller, HttpApiError> {
+    let segments: Vec<&str> = raw_token.split('.').collect();
+    if !matches!(segments.len(), 3 | 4) {
         return Err(HttpApiError::new(
-            KernelError::Forbidden("endpoint requires 4-part HybridPqcBearer token".to_owned()),
+            KernelError::Unauthorized("malformed JWT segment count".to_owned()),
             cid,
         ));
     }
-    let seg = raw_token.split('.').nth(1).ok_or_else(|| {
-        HttpApiError::new(KernelError::Unauthorized("malformed JWT".to_owned()), cid)
-    })?;
-    let payload_bytes = URL_SAFE_NO_PAD.decode(seg).map_err(|_| {
+    let hdr_bytes = URL_SAFE_NO_PAD.decode(segments[0]).map_err(|_| {
         HttpApiError::new(
-            KernelError::Unauthorized("invalid JWT base64".to_owned()),
+            KernelError::Unauthorized("invalid JOSE header base64".to_owned()),
+            cid,
+        )
+    })?;
+    let hdr_val: serde_json::Value = serde_json::from_slice(&hdr_bytes).map_err(|_| {
+        HttpApiError::new(
+            KernelError::Unauthorized("invalid JOSE header JSON".to_owned()),
+            cid,
+        )
+    })?;
+    let alg = hdr_val
+        .get("alg")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
+    let is_pqc_token =
+        segments.len() == 4 || matches!(alg, SUITE_SIG_RFC10073 | SUITE_SIG_MLDSA65_AKP);
+
+    if require_hybrid_pqc && !is_pqc_token {
+        return Err(HttpApiError::new(
+            KernelError::Forbidden(
+                "endpoint requires PQC access token (RFC 10073, ML-DSA-65, or SovereignHybridPQC)"
+                    .to_owned(),
+            ),
+            cid,
+        ));
+    }
+
+    let payload_bytes = URL_SAFE_NO_PAD.decode(segments[1]).map_err(|_| {
+        HttpApiError::new(
+            KernelError::Unauthorized("invalid JWT payload base64".to_owned()),
             cid,
         )
     })?;
     let val: serde_json::Value = serde_json::from_slice(&payload_bytes).map_err(|_| {
         HttpApiError::new(
-            KernelError::Unauthorized("invalid JWT JSON".to_owned()),
+            KernelError::Unauthorized("invalid JWT payload JSON".to_owned()),
             cid,
         )
     })?;
+    if val.get("token_use").and_then(|v| v.as_str()) == Some("id") {
+        return Err(HttpApiError::new(
+            KernelError::Unauthorized(
+                "OIDC id_token is forbidden for API authentication".to_owned(),
+            ),
+            cid,
+        ));
+    }
+
     let tid_uuid = val
         .get("tenant_id")
         .and_then(|v| v.as_str())
@@ -56,7 +111,7 @@ pub(crate) async fn verify_bearer_caller(
         && tid != exp_tid
     {
         return Err(HttpApiError::new(
-            KernelError::Forbidden("cross-tenant Bearer token rejected".to_owned()),
+            KernelError::Forbidden("cross-tenant token rejected".to_owned()),
             cid,
         ));
     }
@@ -73,66 +128,28 @@ pub(crate) async fn verify_bearer_caller(
         })?;
     let base_url = state.config.issuer_base_url.trim_end_matches('/');
     let issuer = format!("{base_url}/t/{}", tenant.slug);
-    let trusted_audiences = [
-        state.config.control_plane_audience.as_str(),
-        "sovereign-iam-api",
-        "urn:sovereign:iam:api",
-        base_url,
-        issuer.as_str(),
-    ];
-    let token_auds: Vec<&str> = match val.get("aud") {
-        Some(serde_json::Value::Array(arr)) => arr.iter().filter_map(|v| v.as_str()).collect(),
-        Some(serde_json::Value::String(s)) => vec![s.as_str()],
-        _ => Vec::new(),
-    };
-    let matched_trusted_aud = if let Some(aud) = trusted_audiences
-        .iter()
-        .copied()
-        .find(|expected| token_auds.contains(expected))
-    {
-        aud.to_owned()
-    } else {
-        let mut db_client_aud: Option<String> = None;
-        for cand in &token_auds {
-            if cand.starts_with("siam_")
-                && let Some(app) = state
-                    .tenant_repo
-                    .find_client_app(tid, cand)
-                    .await
-                    .map_err(|e| HttpApiError::new(e, cid))?
-                && app.status == "active"
-            {
-                db_client_aud = Some(app.client_id);
-                break;
-            }
-        }
-        db_client_aud.ok_or_else(|| {
-            HttpApiError::new(
-                KernelError::Unauthorized(
-                    "JWT audience is not authorized for Sovereign IAM Control Plane".to_owned(),
-                ),
-                cid,
-            )
-        })?
-    };
+    let matched_aud = resolve_authorized_audience(state, tid, &val, base_url, &issuer, cid).await?;
 
     let keys = state
         .tenant_repo
         .list_verifying_keys(tid)
         .await
         .map_err(|e| HttpApiError::new(e, cid))?;
-    let now = Utc::now();
-    let opts = TokenVerificationOptions::new(issuer, matched_trusted_aud, now);
+    let opts = TokenVerificationOptions::new(issuer, matched_aud, Utc::now());
 
-    let (claims, fmt, suite) = if dot_count == 3 {
+    let (claims, fmt, suite) = if is_pqc_token {
         let pqc_jwks = build_pqc_jwks(&keys);
-        let c = verify_hybrid_pqc_token(raw_token, &pqc_jwks, &opts).map_err(|e| {
+        let c = verify_pqc_access_token(raw_token, &pqc_jwks, &opts).map_err(|e| {
             HttpApiError::new(
-                KernelError::Unauthorized(format!("hybrid PQC verify failed: {e}")),
+                KernelError::Unauthorized(format!("PQC token verify failed: {e}")),
                 cid,
             )
         })?;
-        (c, "hybrid_pqc_mldsa65", SUITE_SIG_HYBRID)
+        match alg {
+            SUITE_SIG_RFC10073 => (c, "pqc_rfc10073_composite", SUITE_SIG_RFC10073),
+            SUITE_SIG_MLDSA65_AKP => (c, "pqc_mldsa65_akp", SUITE_SIG_MLDSA65_AKP),
+            _ => (c, "hybrid_pqc_mldsa65", SUITE_SIG_HYBRID),
+        }
     } else {
         let std_jwks = build_standard_jwks(&keys);
         let c = verify_eddsa_oidc_jwt(raw_token, &std_jwks, &opts).map_err(|e| {
@@ -143,6 +160,16 @@ pub(crate) async fn verify_bearer_caller(
         })?;
         (c, "oidc_eddsa", SUITE_SIG_EDDSA)
     };
+
+    if claims.token_use.as_deref() == Some("id") {
+        return Err(HttpApiError::new(
+            KernelError::Unauthorized(
+                "OIDC id_token is forbidden for API authentication".to_owned(),
+            ),
+            cid,
+        ));
+    }
+    enforce_dpop_cnf_binding(&claims.cnf, presented_dpop_jkt, cid)?;
 
     if let Ok(jti) = Uuid::parse_str(&claims.jti)
         && state
@@ -189,4 +216,75 @@ pub(crate) async fn verify_bearer_caller(
         amr: claims.amr,
         transport_suite: suite.to_owned(),
     })
+}
+
+fn enforce_dpop_cnf_binding(
+    cnf: &Option<kernel_pqc::JwtConfirmationClaim>,
+    presented_dpop_jkt: Option<&str>,
+    cid: CorrelationId,
+) -> Result<(), HttpApiError> {
+    match (cnf, presented_dpop_jkt) {
+        (Some(_), None) => Err(HttpApiError::new(
+            KernelError::Unauthorized(
+                "DPoP-bound token cannot be downgraded to Authorization: Bearer".to_owned(),
+            ),
+            cid,
+        )),
+        (Some(c), Some(jkt)) if !bool::from(c.jkt.as_bytes().ct_eq(jkt.as_bytes())) => {
+            Err(HttpApiError::new(
+                KernelError::Unauthorized("DPoP proof jkt mismatches token cnf.jkt".to_owned()),
+                cid,
+            ))
+        }
+        (None, Some(_)) => Err(HttpApiError::new(
+            KernelError::Unauthorized(
+                "unconstrained token rejected under Authorization: DPoP".to_owned(),
+            ),
+            cid,
+        )),
+        _ => Ok(()),
+    }
+}
+
+async fn resolve_authorized_audience(
+    state: &IamAppState,
+    tid: TenantId,
+    val: &serde_json::Value,
+    base_url: &str,
+    issuer: &str,
+    cid: CorrelationId,
+) -> Result<String, HttpApiError> {
+    let trusted = [
+        state.config.control_plane_audience.as_str(),
+        "sovereign-iam-api",
+        "urn:sovereign:iam:api",
+        base_url,
+        issuer,
+    ];
+    let token_auds: Vec<&str> = match val.get("aud") {
+        Some(serde_json::Value::Array(arr)) => arr.iter().filter_map(|v| v.as_str()).collect(),
+        Some(serde_json::Value::String(s)) => vec![s.as_str()],
+        _ => Vec::new(),
+    };
+    if let Some(aud) = trusted.iter().copied().find(|exp| token_auds.contains(exp)) {
+        return Ok(aud.to_owned());
+    }
+    for cand in &token_auds {
+        if cand.starts_with("siam_")
+            && let Some(app) = state
+                .tenant_repo
+                .find_client_app(tid, cand)
+                .await
+                .map_err(|e| HttpApiError::new(e, cid))?
+            && app.status == "active"
+        {
+            return Ok(app.client_id);
+        }
+    }
+    Err(HttpApiError::new(
+        KernelError::Unauthorized(
+            "JWT audience is not authorized for Sovereign IAM Control Plane".to_owned(),
+        ),
+        cid,
+    ))
 }

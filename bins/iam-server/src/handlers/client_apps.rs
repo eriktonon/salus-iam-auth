@@ -15,6 +15,10 @@ use crate::auth_rbac::authorize_tenant_scope;
 use crate::handlers::tenants::PaginatedResponse;
 use crate::state::IamAppState;
 
+const fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Deserialize)]
 pub struct CreateClientAppDto {
     pub name: String,
@@ -23,6 +27,10 @@ pub struct CreateClientAppDto {
     pub redirect_uris: Vec<String>,
     pub allowed_grant_types: Vec<String>,
     pub allowed_scopes: Vec<String>,
+    #[serde(default)]
+    pub require_dpop: bool,
+    #[serde(default = "default_true")]
+    pub first_party_skip_consent: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -33,6 +41,8 @@ pub struct ClientAppResponseDto {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub client_secret_once: Option<String>,
     pub app_kind: String,
+    pub require_dpop: bool,
+    pub first_party_skip_consent: bool,
     pub created_at: chrono::DateTime<chrono::Utc>,
 }
 
@@ -67,6 +77,8 @@ pub async fn list_client_apps(
             client_id: a.client_id,
             client_secret_once: None,
             app_kind: a.app_kind.as_str().to_owned(),
+            require_dpop: a.require_dpop,
+            first_party_skip_consent: a.first_party_skip_consent,
             created_at: a.created_at,
         })
         .collect();
@@ -109,6 +121,9 @@ pub async fn create_client_app(
             allowed_grant_types: req.allowed_grant_types,
             allowed_scopes: req.allowed_scopes,
             require_pqc_token_exchange: require_pqc,
+            require_dpop: req.require_dpop,
+            first_party_skip_consent: req.first_party_skip_consent,
+            allow_http_redirect_uris: !state.config.is_production(),
         })
         .await
         .map_err(|e| HttpApiError::new(e, cid))?;
@@ -120,6 +135,8 @@ pub async fn create_client_app(
             client_id: provisioned.app.client_id,
             client_secret_once: provisioned.client_secret_once.map(|z| z.to_string()),
             app_kind: provisioned.app.app_kind.as_str().to_owned(),
+            require_dpop: provisioned.app.require_dpop,
+            first_party_skip_consent: provisioned.app.first_party_skip_consent,
             created_at: provisioned.app.created_at,
         }),
     ))

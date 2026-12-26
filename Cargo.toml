@@ -16,10 +16,11 @@ members = [
     "crates/bc-audit-worm",
     "bins/iam-server",
     "bins/iam-worker",
+    "bins/salus-cli",
 ]
 
 [workspace.package]
-version = "1.0.0"
+version = "1.1.0"
 edition = "2024"
 rust-version = "1.88"
 license = "Apache-2.0"
@@ -75,7 +76,7 @@ ipnet = "2.12"
 
 # Real NIST Final Post-Quantum Cryptography & Classical Primitives (dalek 3.0.0)
 fips203 = "0.5.0"
-fips204 = "0.5.0"
+fips204 = "0.5.2"
 slh-dsa = { version = "0.2.0", features = ["alloc", "zeroize"] }
 ed25519-dalek = { version = "3.0", features = ["zeroize"] }
 x25519-dalek = { version = "3.0", features = ["static_secrets", "zeroize"] }
