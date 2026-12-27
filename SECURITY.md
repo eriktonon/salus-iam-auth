@@ -2,12 +2,13 @@
 
 ## Supported Versions
 
-Security fixes and cryptographic advisories are published for the active `1.0.x` release line:
+Security fixes and cryptographic advisories are published for the active `1.2.x` release line:
 
 | Version | Supported | Notes |
 |---|---|---|
-| `1.0.x` | Yes | Active Post-Quantum & OAuth 2.1 release series |
-| `< 1.0.0` | No | Pre-release development snapshots |
+| `1.2.x` | Yes | Active Auth 2027 Post-Quantum, OAuth 2.1, Client Lifecycle & Audience Allowlists series |
+| `1.1.x` | Security fixes only | Upgrade recommended to `1.2.x` |
+| `<= 1.0.x` | No | Legacy `v1.0.x` & pre-release development snapshots |
 
 ---
 

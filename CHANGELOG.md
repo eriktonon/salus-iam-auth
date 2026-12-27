@@ -4,6 +4,25 @@ Todas as mudanças notáveis do Salus IAM Auth entram neste arquivo.
 
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). O versionamento segue [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [1.2.0] - 2026-12-27
+
+### Added
+
+- **Ciclo de Vida Completo de Client Apps (`P0-1`, `bc-tenants` & `iam-server`):**
+  - Novos endpoints administrativos autenticados em `/api/v1/tenants/{tenant_id}/apps/{client_id}` (`PATCH` para atualizar `status`, `allowed_scopes`, `allowed_audiences` e `access_token_ttl_seconds` `60..900`; `DELETE` para revogação lógica idempotente com limpeza do segredo) e `POST /api/v1/tenants/{tenant_id}/apps/{client_id}:rotate-secret` (rotação imediata de `client_secret` Argon2id com devolução única e invalidação instantânea do segredo anterior).
+  - Validação estrita de `allowed_audiences` (RFC 3986 / identificadores sem wildcard, até 32 audiências), `access_token_ttl_seconds` (`60..900`) e bloqueio de grants privilegiados em clientes de plugins, com trilha de auditoria WORM (`CLIENT_APP_UPDATED`, `CLIENT_APP_SECRET_ROTATED`, `CLIENT_APP_REVOKED`) e contrato atualizado em `docs/contracts/openapi-v1.yaml`.
+  - Nova suíte de integração E2E real contra PostgreSQL 16 (`bins/iam-server/tests/pg16_client_lifecycle_test.rs`) validando todas as migrations `V1..V9`, `PATCH`, `:rotate-secret`, `DELETE`, `allowed_audiences` e trilha WORM.
+- **Enforcement de `allowed_audiences` em OAuth 2.1 S2S e RFC 8693 (`P0-2`, `bc-authn-oidc`):**
+  - `grant_type=client_credentials` e `grant_type=urn:ietf:params:oauth:grant-type:token-exchange` validam a audiência solicitada contra a allowlist `allowed_audiences` do client app, rejeitando desvios com `400 invalid_target` (impedindo escalonamento lateral entre serviços ou plugins como `aud=wally-west-api`).
+  - Retrocompatibilidade preservada para clientes legados com `allowed_audiences=[]` (emissão permitida com log de aviso estruturado para migração assistida).
+
+## [1.1.1] - 2026-12-26
+
+### Added
+
+- **Portal Interativo Zero-CDN da API (`/docs`) e OpenAPI 3.1 Live (`/openapi.yaml` & `/api/v1/openapi.yaml`):**
+  - Explorador interativo server-rendered bilíngue (`?lang=pt|en` + `Accept-Language`) com CSP `default-src 'none'` + nonce CSPRNG de 128 bits, WCAG 2.1 AA e cookbook poliglota 5 minutos (Node.js, Python, Go, Rust `iam-pqc-sdk` e `cURL`/`salus`), acompanhado de `32/32` guias bilíngues em `docs/` e `docs/en/`.
+
 ## [1.1.0] - 2026-12-26
 
 ### Added
