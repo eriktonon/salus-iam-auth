@@ -54,6 +54,7 @@ impl TenantOAuthContextPort for Auth2027TenantCtx {
                 .into_iter()
                 .map(str::to_owned)
                 .collect(),
+            allowed_audiences: Vec::new(),
             access_token_ttl_seconds: 300,
             refresh_token_ttl_seconds: 7200,
             require_pqc_token_exchange: false,

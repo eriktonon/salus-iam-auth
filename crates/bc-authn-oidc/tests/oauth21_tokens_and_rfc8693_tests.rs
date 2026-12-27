@@ -46,6 +46,7 @@ impl TenantOAuthContextPort for StubTenantOAuthCtx {
                 "profile".to_owned(),
                 "orders:read".to_owned(),
             ],
+            allowed_audiences: Vec::new(),
             access_token_ttl_seconds: 300,
             refresh_token_ttl_seconds: 7200,
             require_pqc_token_exchange: false,
@@ -294,4 +295,197 @@ async fn oauth21_par_pkce_s256_refresh_family_kill_and_rfc8693_hybrid_pqc() {
             .await
             .is_err()
     );
+}
+
+struct ScopedAudienceTenantCtx {
+    tenant_id: TenantId,
+    signer: Arc<HybridSigner>,
+    allowed_audiences: Vec<String>,
+}
+
+#[async_trait]
+impl TenantOAuthContextPort for ScopedAudienceTenantCtx {
+    async fn resolve_client_and_verify_secret(
+        &self,
+        _tenant_slug: &str,
+        client_id: &str,
+        _client_secret: Option<&str>,
+    ) -> Result<OAuthClientContext, KernelError> {
+        Ok(OAuthClientContext {
+            tenant_id: self.tenant_id,
+            tenant_slug: "acme-prod".to_owned(),
+            issuer_url: "https://iam.salus.internal:8460/t/acme-prod".to_owned(),
+            client_id: client_id.to_owned(),
+            is_confidential: true,
+            redirect_uris: Vec::new(),
+            allowed_grant_types: vec![
+                "client_credentials".to_owned(),
+                "urn:ietf:params:oauth:grant-type:token-exchange".to_owned(),
+            ],
+            allowed_scopes: vec!["orders:read".to_owned(), "cost:read".to_owned()],
+            allowed_audiences: self.allowed_audiences.clone(),
+            access_token_ttl_seconds: 120,
+            refresh_token_ttl_seconds: 3600,
+            require_pqc_token_exchange: true,
+            require_dpop: false,
+            first_party_skip_consent: true,
+        })
+    }
+
+    async fn resolve_tenant_issuer_and_id(
+        &self,
+        _tenant_slug: &str,
+    ) -> Result<(TenantId, String, i64), KernelError> {
+        Ok((
+            self.tenant_id,
+            "https://iam.salus.internal:8460/t/acme-prod".to_owned(),
+            120,
+        ))
+    }
+
+    async fn load_active_hybrid_signer(
+        &self,
+        _tenant_id: TenantId,
+    ) -> Result<Arc<HybridSigner>, KernelError> {
+        Ok(self.signer.clone())
+    }
+
+    async fn load_verifying_jwks(
+        &self,
+        _tenant_id: TenantId,
+    ) -> Result<(StandardJwksDocument, PqcJwksDocument), KernelError> {
+        let vk = self.signer.verifying_key();
+        Ok((
+            StandardJwksDocument {
+                keys: vec![vk.to_standard_oidc_jwk()],
+            },
+            PqcJwksDocument::from_verifying_keys(std::slice::from_ref(&vk)),
+        ))
+    }
+}
+
+#[tokio::test]
+async fn allowed_audiences_enforced_in_client_credentials_and_token_exchange() {
+    let tenant_id = TenantId::new();
+    let signer = Arc::new(HybridSigner::generate("acme-aud-01").unwrap());
+    let repo = Arc::new(InMemoryAuthnRepository::new());
+    let ctx = Arc::new(ScopedAudienceTenantCtx {
+        tenant_id,
+        signer,
+        allowed_audiences: vec!["plugin:cost-explorer".to_owned()],
+    });
+    let oauth = OAuth21Service::new(repo.clone(), ctx);
+    let now = Utc::now();
+
+    // 1. client_credentials requesting disallowed audience -> 400 invalid_target
+    let cc_denied = oauth
+        .exchange_token(
+            "acme-prod",
+            TokenGrantInput {
+                grant_type: "client_credentials".to_owned(),
+                client_id: Some("siam_cost_plugin".to_owned()),
+                client_secret: Some("siam_sec_valid".to_owned()),
+                scope: Some("cost:read".to_owned()),
+                audience: Some("wally-west-api".to_owned()),
+                ..Default::default()
+            },
+            now,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(cc_denied.status_code(), 400);
+    assert_eq!(cc_denied.error_code(), "invalid_target");
+
+    // 2. client_credentials omitting audience defaults to client_id (not in allowlist) -> 400 invalid_target
+    let cc_default_denied = oauth
+        .exchange_token(
+            "acme-prod",
+            TokenGrantInput {
+                grant_type: "client_credentials".to_owned(),
+                client_id: Some("siam_cost_plugin".to_owned()),
+                client_secret: Some("siam_sec_valid".to_owned()),
+                scope: Some("cost:read".to_owned()),
+                audience: None,
+                ..Default::default()
+            },
+            now,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(cc_default_denied.status_code(), 400);
+    assert_eq!(cc_default_denied.error_code(), "invalid_target");
+
+    // 3. client_credentials requesting allowed audience -> issued with aud=["plugin:cost-explorer"]
+    let cc_ok = oauth
+        .exchange_token(
+            "acme-prod",
+            TokenGrantInput {
+                grant_type: "client_credentials".to_owned(),
+                client_id: Some("siam_cost_plugin".to_owned()),
+                client_secret: Some("siam_sec_valid".to_owned()),
+                scope: Some("cost:read".to_owned()),
+                audience: Some("plugin:cost-explorer".to_owned()),
+                ..Default::default()
+            },
+            now,
+        )
+        .await
+        .unwrap();
+    assert_eq!(cc_ok.expires_in, 120);
+    let cc_introspected = oauth
+        .introspect_token("acme-prod", &cc_ok.access_token, now)
+        .await
+        .unwrap();
+    assert!(cc_introspected.active);
+    let cc_payload_b64 = cc_ok.access_token.split('.').nth(1).unwrap();
+    let cc_claims: kernel_pqc::JwtClaims =
+        serde_json::from_slice(&URL_SAFE_NO_PAD.decode(cc_payload_b64).unwrap()).unwrap();
+    assert_eq!(cc_claims.aud, vec!["plugin:cost-explorer".to_owned()]);
+
+    // 4. Token Exchange RFC 8693 requesting disallowed audience -> 400 invalid_target
+    let te_denied = oauth
+        .exchange_token(
+            "acme-prod",
+            TokenGrantInput {
+                grant_type: "urn:ietf:params:oauth:grant-type:token-exchange".to_owned(),
+                client_id: Some("siam_cost_plugin".to_owned()),
+                client_secret: Some("siam_sec_valid".to_owned()),
+                subject_token: Some(cc_ok.access_token.clone()),
+                audience: Some("wally-west-api".to_owned()),
+                scope: Some("cost:read".to_owned()),
+                ..Default::default()
+            },
+            now,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(te_denied.status_code(), 400);
+    assert_eq!(te_denied.error_code(), "invalid_target");
+
+    // 5. Token Exchange RFC 8693 requesting allowed audience -> succeeds
+    let te_ok = oauth
+        .exchange_token(
+            "acme-prod",
+            TokenGrantInput {
+                grant_type: "urn:ietf:params:oauth:grant-type:token-exchange".to_owned(),
+                client_id: Some("siam_cost_plugin".to_owned()),
+                client_secret: Some("siam_sec_valid".to_owned()),
+                subject_token: Some(cc_ok.access_token),
+                audience: Some("plugin:cost-explorer".to_owned()),
+                scope: Some("cost:read".to_owned()),
+                ..Default::default()
+            },
+            now,
+        )
+        .await
+        .unwrap();
+    let te_introspected = oauth
+        .introspect_token("acme-prod", &te_ok.access_token, now)
+        .await
+        .unwrap();
+    assert!(te_introspected.active);
+    let te_payload_b64 = te_ok.access_token.split('.').nth(1).unwrap();
+    let te_claims: kernel_pqc::JwtClaims =
+        serde_json::from_slice(&URL_SAFE_NO_PAD.decode(te_payload_b64).unwrap()).unwrap();
+    assert_eq!(te_claims.aud, vec!["plugin:cost-explorer".to_owned()]);
 }

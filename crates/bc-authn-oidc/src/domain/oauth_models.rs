@@ -18,6 +18,8 @@ pub struct OAuthClientContext {
     pub redirect_uris: Vec<String>,
     pub allowed_grant_types: Vec<String>,
     pub allowed_scopes: Vec<String>,
+    #[serde(default)]
+    pub allowed_audiences: Vec<String>,
     pub access_token_ttl_seconds: i64,
     pub refresh_token_ttl_seconds: i64,
     pub require_pqc_token_exchange: bool,
