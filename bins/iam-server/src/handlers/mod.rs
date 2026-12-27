@@ -50,6 +50,12 @@ pub fn build_rest_router(state: Arc<IamAppState>) -> Router {
             get(client_apps::list_client_apps).post(client_apps::create_client_app),
         )
         .route(
+            "/api/v1/tenants/{tenant_id}/apps/{client_id}",
+            patch(client_apps::update_client_app)
+                .delete(client_apps::delete_client_app)
+                .post(client_apps::post_client_app_action),
+        )
+        .route(
             "/api/v1/tenants/{tenant_id}/users",
             get(users_admin::list_tenant_users).post(users_admin::create_tenant_user),
         )
