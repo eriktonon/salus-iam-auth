@@ -3,7 +3,7 @@ use kernel_types::{KernelError, PaginationQuery, TenantId};
 
 use crate::domain::models::{
     ClientAppRecord, NewClientApp, NewTenantWithKeys, RotateTenantKeysInput,
-    SealedSigningKeyRecord, SigningKeyMeta, TenantRecord,
+    SealedSigningKeyRecord, SigningKeyMeta, TenantRecord, UpdateClientAppInput,
 };
 
 /// Hexagonal persistence port for `schema: tenants` (`sovereign-iam-api-contract.md` §4).
@@ -39,6 +39,26 @@ pub trait TenantRepository: Send + Sync {
         tenant_id: TenantId,
         page: PaginationQuery,
     ) -> Result<(Vec<ClientAppRecord>, u64), KernelError>;
+
+    async fn update_client_app(
+        &self,
+        tenant_id: TenantId,
+        client_id: &str,
+        input: UpdateClientAppInput,
+    ) -> Result<ClientAppRecord, KernelError>;
+
+    async fn delete_client_app(
+        &self,
+        tenant_id: TenantId,
+        client_id: &str,
+    ) -> Result<bool, KernelError>;
+
+    async fn update_client_app_secret_hash(
+        &self,
+        tenant_id: TenantId,
+        client_id: &str,
+        new_secret_hash: String,
+    ) -> Result<ClientAppRecord, KernelError>;
 
     async fn rotate_signing_keys(
         &self,
