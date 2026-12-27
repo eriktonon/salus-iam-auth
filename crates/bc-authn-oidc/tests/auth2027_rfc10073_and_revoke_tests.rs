@@ -40,6 +40,7 @@ impl TenantOAuthContextPort for PqcClientCtx {
                 "urn:ietf:params:oauth:grant-type:token-exchange".to_owned(),
             ],
             allowed_scopes: vec!["vault:read".to_owned()],
+            allowed_audiences: Vec::new(),
             access_token_ttl_seconds: 300,
             refresh_token_ttl_seconds: 3600,
             require_pqc_token_exchange: true,

@@ -7,8 +7,8 @@ use kernel_pqc::SuiteStatus;
 use kernel_types::{KernelError, PaginationQuery, TenantId};
 
 use crate::domain::models::{
-    ClientAppRecord, NewClientApp, NewTenantWithKeys, RotateTenantKeysInput,
-    SealedSigningKeyRecord, SigningKeyMeta, TenantRecord,
+    AppKind, ClientAppRecord, NewClientApp, NewTenantWithKeys, RotateTenantKeysInput,
+    SealedSigningKeyRecord, SigningKeyMeta, TenantRecord, UpdateClientAppInput,
 };
 use crate::domain::ports::TenantRepository;
 
@@ -155,6 +155,7 @@ impl TenantRepository for InMemoryTenantRepository {
             redirect_uris: input.redirect_uris,
             allowed_grant_types: input.allowed_grant_types,
             allowed_scopes: input.allowed_scopes,
+            allowed_audiences: input.allowed_audiences,
             access_token_ttl_seconds: input.access_token_ttl_seconds,
             require_pqc_token_exchange: input.require_pqc_token_exchange,
             require_dpop: input.require_dpop,
@@ -200,6 +201,66 @@ impl TenantRepository for InMemoryTenantRepository {
                 .collect(),
             total,
         ))
+    }
+
+    async fn update_client_app(
+        &self,
+        tenant_id: TenantId,
+        client_id: &str,
+        input: UpdateClientAppInput,
+    ) -> Result<ClientAppRecord, KernelError> {
+        let mut guard = self.state.write().map_err(Self::write_err)?;
+        let app = guard
+            .apps
+            .iter_mut()
+            .find(|a| a.tenant_id == tenant_id && a.client_id == client_id)
+            .ok_or_else(|| KernelError::NotFound(format!("client app '{client_id}' not found")))?;
+        if let Some(status) = input.status {
+            app.status = status;
+        }
+        if let Some(scopes) = input.allowed_scopes {
+            app.allowed_scopes = scopes;
+        }
+        if let Some(audiences) = input.allowed_audiences {
+            app.allowed_audiences = audiences;
+        }
+        if let Some(ttl) = input.access_token_ttl_seconds {
+            app.access_token_ttl_seconds = ttl;
+        }
+        Ok(app.clone())
+    }
+
+    async fn delete_client_app(
+        &self,
+        tenant_id: TenantId,
+        client_id: &str,
+    ) -> Result<bool, KernelError> {
+        let mut guard = self.state.write().map_err(Self::write_err)?;
+        let before = guard.apps.len();
+        guard
+            .apps
+            .retain(|a| !(a.tenant_id == tenant_id && a.client_id == client_id));
+        Ok(guard.apps.len() < before)
+    }
+
+    async fn update_client_app_secret_hash(
+        &self,
+        tenant_id: TenantId,
+        client_id: &str,
+        new_secret_hash: String,
+    ) -> Result<ClientAppRecord, KernelError> {
+        let mut guard = self.state.write().map_err(Self::write_err)?;
+        let app = guard
+            .apps
+            .iter_mut()
+            .find(|a| {
+                a.tenant_id == tenant_id
+                    && a.client_id == client_id
+                    && a.app_kind != AppKind::PublicSpaMobile
+            })
+            .ok_or_else(|| KernelError::NotFound(format!("client app '{client_id}' not found")))?;
+        app.client_secret_hash = Some(new_secret_hash);
+        Ok(app.clone())
     }
 
     async fn rotate_signing_keys(

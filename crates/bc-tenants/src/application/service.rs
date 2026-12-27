@@ -19,7 +19,9 @@ use crate::application::key_lifecycle::{
 };
 use crate::domain::models::{
     AppKind, ClientAppRecord, NewClientApp, NewTenantWithKeys, RotateTenantKeysInput,
-    TenantBotDefenseMode, TenantRecord, default_true, validate_new_client_app_with_mode,
+    TenantBotDefenseMode, TenantRecord, UpdateClientAppInput, default_access_token_ttl,
+    default_true, validate_access_token_ttl, validate_allowed_audiences, validate_allowed_scopes,
+    validate_client_status, validate_new_client_app_with_mode,
 };
 use crate::domain::ports::TenantRepository;
 
@@ -44,6 +46,10 @@ pub struct RegisterClientAppRequest {
     pub redirect_uris: Vec<String>,
     pub allowed_grant_types: Vec<String>,
     pub allowed_scopes: Vec<String>,
+    #[serde(default)]
+    pub allowed_audiences: Vec<String>,
+    #[serde(default = "default_access_token_ttl")]
+    pub access_token_ttl_seconds: i32,
     pub require_pqc_token_exchange: bool,
     #[serde(default)]
     pub require_dpop: bool,
@@ -57,6 +63,13 @@ pub struct RegisterClientAppRequest {
 pub struct ClientAppProvisioned {
     pub app: ClientAppRecord,
     pub client_secret_once: Option<Zeroizing<String>>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ClientSecretRotated {
+    pub app: ClientAppRecord,
+    pub client_secret_once: Zeroizing<String>,
+    pub rotated_at: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -160,6 +173,10 @@ impl TenantLifecycleService {
             }
         };
 
+        let allowed_scopes = validate_allowed_scopes(&req.allowed_scopes)?;
+        let allowed_audiences = validate_allowed_audiences(&req.allowed_audiences)?;
+        let access_token_ttl_seconds = validate_access_token_ttl(req.access_token_ttl_seconds)?;
+
         let allow_http = self.allow_http_redirect_uris || req.allow_http_redirect_uris;
         let new_app = NewClientApp {
             id: AppId::new(),
@@ -173,9 +190,9 @@ impl TenantLifecycleService {
             pkce_challenge_method: req.pkce_challenge_method,
             redirect_uris: req.redirect_uris,
             allowed_grant_types: req.allowed_grant_types,
-            allowed_scopes: req.allowed_scopes,
-            allowed_audiences: Vec::new(),
-            access_token_ttl_seconds: 300,
+            allowed_scopes,
+            allowed_audiences,
+            access_token_ttl_seconds,
             require_pqc_token_exchange: req.require_pqc_token_exchange,
             require_dpop: req.require_dpop,
             first_party_skip_consent: req.first_party_skip_consent,
@@ -186,6 +203,94 @@ impl TenantLifecycleService {
         Ok(ClientAppProvisioned {
             app,
             client_secret_once,
+        })
+    }
+
+    pub async fn update_client_app(
+        &self,
+        tenant_id: TenantId,
+        client_id: &str,
+        input: UpdateClientAppInput,
+    ) -> Result<ClientAppRecord, KernelError> {
+        let status = input
+            .status
+            .as_deref()
+            .map(validate_client_status)
+            .transpose()?;
+        let allowed_scopes = input
+            .allowed_scopes
+            .as_deref()
+            .map(validate_allowed_scopes)
+            .transpose()?;
+        let allowed_audiences = input
+            .allowed_audiences
+            .as_deref()
+            .map(validate_allowed_audiences)
+            .transpose()?;
+        let access_token_ttl_seconds = input
+            .access_token_ttl_seconds
+            .map(validate_access_token_ttl)
+            .transpose()?;
+
+        self.repo
+            .update_client_app(
+                tenant_id,
+                client_id,
+                UpdateClientAppInput {
+                    status,
+                    allowed_scopes,
+                    allowed_audiences,
+                    access_token_ttl_seconds,
+                },
+            )
+            .await
+    }
+
+    pub async fn delete_client_app(
+        &self,
+        tenant_id: TenantId,
+        client_id: &str,
+    ) -> Result<(), KernelError> {
+        let deleted = self.repo.delete_client_app(tenant_id, client_id).await?;
+        if !deleted {
+            return Err(KernelError::NotFound(format!(
+                "client app '{client_id}' not found"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Generates a fresh CSPRNG `siam_sec_…` secret hashed with Argon2id and immediately
+    /// replaces the previous hash, invalidating the old secret upon completion.
+    pub async fn rotate_client_app_secret(
+        &self,
+        tenant_id: TenantId,
+        client_id: &str,
+    ) -> Result<ClientSecretRotated, KernelError> {
+        let existing = self
+            .repo
+            .find_client_app(tenant_id, client_id)
+            .await?
+            .ok_or_else(|| KernelError::NotFound(format!("client app '{client_id}' not found")))?;
+        if existing.app_kind == AppKind::PublicSpaMobile {
+            return Err(KernelError::unprocessable_code(
+                "PUBLIC_CLIENT_NO_SECRET",
+                "public SPA/mobile clients do not have a client_secret to rotate",
+                None,
+            ));
+        }
+        let mut sec_bytes = Zeroizing::new([0u8; 32]);
+        fill_os_random(sec_bytes.as_mut());
+        let raw = Zeroizing::new(format!("siam_sec_{}", URL_SAFE_NO_PAD.encode(*sec_bytes)));
+        let hash = hash_client_secret_argon2id(&raw)?;
+        let app = self
+            .repo
+            .update_client_app_secret_hash(tenant_id, client_id, hash)
+            .await?;
+        Ok(ClientSecretRotated {
+            app,
+            client_secret_once: raw,
+            rotated_at: Utc::now(),
         })
     }
 

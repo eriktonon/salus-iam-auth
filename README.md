@@ -1,6 +1,6 @@
 **Language:** English | [Português (Brasil)](README.pt-BR.md)
 
-# Salus IAM Auth (`v1.1.0` — Auth 2027 Post-Quantum Reference)
+# Salus IAM Auth (`v1.2.0` — Auth 2027 Post-Quantum Reference)
 
 **Salus IAM Auth** is a Post-Quantum Multi-Tenant Identity & Access Management (IAM) control plane, OAuth 2.1 / OIDC / FIDO2 Passkeys Primary Identity Provider (IdP) with a Zero-CDN WCAG 2.1 AA Hosted Login & Consent UI, SCIM 2.0 Federation Broker, and Google Zanzibar Hybrid Authorization Engine (`RBAC O(1) + ReBAC Bounded-BFS + ABAC Caveats + Zookie`) written in **Rust 2024** and **PostgreSQL 16** under the **Apache-2.0** license.
 
@@ -10,7 +10,7 @@ Salus IAM Auth operates as the central Identity Provider (IdP) and Policy Decisi
 
 | Attribute | Value |
 |---|---|
-| Version | `1.1.0` (Auth 2027 Post-Quantum Reference) |
+| Version | `1.2.0` (Auth 2027 Post-Quantum Reference) |
 | License | [Apache-2.0](LICENSE) |
 | Toolchain | Rust `1.88+` (`edition = "2024"`), 16-member workspace, `#![deny(unsafe_code, clippy::unwrap_used, clippy::expect_used, clippy::panic)]` |
 | Database | PostgreSQL `16` (`:8469`, 7 isolated schemas, 27 tables, `V1..V9` + rollbacks, zero cross-schema foreign keys or `JOIN`s) |
@@ -22,7 +22,8 @@ Salus IAM Auth operates as the central Identity Provider (IdP) and Policy Decisi
 
 | Capability | Status | Reference |
 |---|---|---|
-| ✅ Built-In Zero-CDN Interactive API Portal (`GET /docs`), Live OpenAPI 3.1 (`GET /openapi.yaml`, `48` paths), gRPC AuthZ v1 Protobuf & Spine (`AD-01..AD-14`) | Implemented (`v1.1.0`) | [docs/contracts/openapi-v1.yaml](docs/contracts/openapi-v1.yaml) |
+| ✅ Client App Lifecycle (`PATCH`/`DELETE /apps/{client_id}`, `:rotate-secret`) & `allowed_audiences` S2S/Token-Exchange Enforcement (`400 invalid_target`) | Implemented (`v1.2.0`) | [docs/contracts/openapi-v1.yaml](docs/contracts/openapi-v1.yaml) |
+| ✅ Built-In Zero-CDN Interactive API Portal (`GET /docs`), Live OpenAPI 3.1 (`GET /openapi.yaml`, `50` paths), gRPC AuthZ v1 Protobuf & Spine (`AD-01..AD-14`) | Implemented (`v1.1.1`) | [docs/contracts/openapi-v1.yaml](docs/contracts/openapi-v1.yaml) |
 | ✅ Auth 2027 PQC Core: CFRG X-Wing, NIST SP 800-227 `MAL-BIND` v2, RFC 10073, RFC 9964 `AKP`, RFC 9864 `Ed25519`, pinned `SHA3-256` KATs | Implemented (`v1.1.0`) | [docs/en/04-criptografia-pos-quantica/padrao-auth-2027-xwing-rfc10073-e-dpop.md](docs/en/04-criptografia-pos-quantica/padrao-auth-2027-xwing-rfc10073-e-dpop.md) |
 | ✅ Post-Quantum Sender-Constrained OAuth 2.1: RFC 9449 DPoP (`PAR -> Code -> Refresh -> cnf.jkt`) & `< 8,192 B` HTTP Header Budget | Implemented (`v1.1.0`) | [crates/iam-pqc-sdk/src/application/dpop_verifier.rs](crates/iam-pqc-sdk/src/application/dpop_verifier.rs) |
 | ✅ Zero-CDN WCAG 2.1 AA Hosted Login & OIDC Consent UI (`/t/{slug}/login`, `/t/{slug}/oauth2/authorize`, `authn.oidc_consents`, COSE `-49` Passkeys, atomic TOTP) | Implemented (`v1.1.0`) | [docs/en/02-operacao-e-deploy/quickstart-60s-salus-cli-e-hosted-login.md](docs/en/02-operacao-e-deploy/quickstart-60s-salus-cli-e-hosted-login.md) |

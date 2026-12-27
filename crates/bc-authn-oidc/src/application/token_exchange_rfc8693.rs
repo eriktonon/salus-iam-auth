@@ -70,7 +70,14 @@ impl OAuth21Service {
             .clamp(60, 900);
         let jti = Uuid::now_v7().to_string();
         let now_ts = now.timestamp();
-        let aud = input.audience.unwrap_or_else(|| client.client_id.clone());
+        let aud = input
+            .audience
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&client.client_id)
+            .to_owned();
+        enforce_allowed_audience(client, &aud, "client_credentials")?;
         let scope_str = effective.join(" ");
         let token_type = if dpop_jkt.is_some() { "DPoP" } else { "Bearer" }.to_owned();
 
@@ -168,9 +175,20 @@ impl OAuth21Service {
             .ttl_seconds
             .unwrap_or(client.access_token_ttl_seconds)
             .clamp(60, 900);
-        let aud = input.audience.ok_or_else(|| {
-            KernelError::validation_field("audience", "audience is required for RFC 8693")
-        })?;
+        let aud = input
+            .audience
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                KernelError::validation_field("audience", "audience is required for RFC 8693")
+            })?
+            .to_owned();
+        enforce_allowed_audience(
+            client,
+            &aud,
+            "urn:ietf:params:oauth:grant-type:token-exchange",
+        )?;
         let signer = self
             .tenant_ctx
             .load_active_hybrid_signer(client.tenant_id)
@@ -282,4 +300,38 @@ fn parse_scope_set(raw: Option<&str>) -> BTreeSet<String> {
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
         .collect()
+}
+
+/// Enforces `requested_audience ∈ client.allowed_audiences` (RFC 8693 §2.2.2 / RFC 8707 §2 `invalid_target`).
+/// When `allowed_audiences` is empty, preserves backward compatibility for existing clients and emits a warning.
+fn enforce_allowed_audience(
+    client: &OAuthClientContext,
+    requested_audience: &str,
+    grant_type: &str,
+) -> Result<(), KernelError> {
+    if client.allowed_audiences.is_empty() {
+        tracing::warn!(
+            tenant_id = %client.tenant_id,
+            client_id = %client.client_id,
+            grant_type,
+            requested_audience,
+            "OAuth client has empty allowed_audiences; allowing requested audience for backward compatibility"
+        );
+        return Ok(());
+    }
+    if client
+        .allowed_audiences
+        .iter()
+        .any(|allowed| allowed == requested_audience)
+    {
+        return Ok(());
+    }
+    Err(KernelError::Domain {
+        status: 400,
+        code: "invalid_target",
+        message: format!(
+            "requested audience '{requested_audience}' is not in client allowed_audiences"
+        ),
+        fields: None,
+    })
 }

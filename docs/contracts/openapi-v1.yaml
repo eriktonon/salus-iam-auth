@@ -1,9 +1,9 @@
 openapi: 3.1.0
 info:
   title: Salus IAM Auth — Multi-Tenant PQC Identity, IdP Federation & Zanzibar AuthZ API
-  version: 1.1.0
+  version: 1.2.0
   summary: >-
-    OpenAPI 3.1 contract for Salus IAM Auth v1.1.0 (Auth 2027 Post-Quantum Reference, runtime sovereign-iam)
+    OpenAPI 3.1 contract for Salus IAM Auth v1.2.0 (Auth 2027 Post-Quantum Reference + Client Lifecycle & Audience Allowlists, runtime sovereign-iam)
     covering Build-to-Manage health probes, NIST FIPS 203/204/205 + CFRG X-Wing + NIST SP 800-227 MAL-BIND
     posture & CycloneDX 1.6 CBOM, RFC 10073 non-separable composite JWS (MLDSA65-Ed25519-SHA512), RFC 9964 AKP
     and RFC 9864 Ed25519 JWKS, RFC 9449 Post-Quantum DPoP (< 8,192 B HTTP header budget), Zero-CDN WCAG 2.1 AA
@@ -311,6 +311,107 @@ paths:
                 $ref: "#/components/schemas/CreateClientAppResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
+
+  /api/v1/tenants/{tenant_id}/apps/{client_id}:
+    parameters:
+      - $ref: "#/components/parameters/TenantIdPath"
+      - name: client_id
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 3
+          maxLength: 128
+    patch:
+      operationId: updateClientApp
+      tags: [Tenants]
+      summary: Update mutable lifecycle fields (status, allowed_scopes, allowed_audiences, access_token_ttl_seconds) of a client application
+      security:
+        - PhantomSessionCookie: []
+        - HybridPqcBearer: []
+        - OidcEdDsaBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateClientAppRequest"
+      responses:
+        "200":
+          description: Client application updated.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreateClientAppResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      operationId: deleteClientApp
+      tags: [Tenants]
+      summary: Delete a registered client application from the tenant
+      security:
+        - PhantomSessionCookie: []
+        - HybridPqcBearer: []
+        - OidcEdDsaBearer: []
+      responses:
+        "200":
+          description: Client application deleted.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [deleted, client_id]
+                properties:
+                  deleted:
+                    type: boolean
+                  client_id:
+                    type: string
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/tenants/{tenant_id}/apps/{client_id}:rotate-secret:
+    parameters:
+      - $ref: "#/components/parameters/TenantIdPath"
+      - name: client_id
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 3
+          maxLength: 128
+    post:
+      operationId: rotateClientAppSecret
+      tags: [Tenants]
+      summary: Rotate confidential client_secret (Argon2id) and immediately invalidate the previous secret
+      security:
+        - PhantomSessionCookie: []
+        - HybridPqcBearer: []
+        - OidcEdDsaBearer: []
+      responses:
+        "200":
+          description: New client secret returned once; previous secret is immediately invalid.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RotateClientSecretResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
 
   /api/v1/tenants/{tenant_id}/users:
     parameters:
@@ -1894,6 +1995,20 @@ components:
           type: array
           items:
             type: string
+        allowed_audiences:
+          type: array
+          maxItems: 16
+          default: []
+          description: Optional target audience allowlist enforced on client_credentials and RFC 8693 token exchange (400 invalid_target when non-empty and audience is not listed; empty preserves backward compatibility with a warning log).
+          items:
+            type: string
+            pattern: "^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$"
+        access_token_ttl_seconds:
+          type: integer
+          minimum: 60
+          maximum: 900
+          default: 300
+          description: Access token TTL in seconds (bounded to 60..900).
         require_dpop:
           type: boolean
           default: false
@@ -1903,10 +2018,52 @@ components:
           default: true
           description: Skip interactive OIDC consent UI for trusted first-party apps; set false for third-party RPs (AD-14).
 
+    UpdateClientAppRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        status:
+          type: string
+          enum: [active, disabled]
+        allowed_scopes:
+          type: array
+          items:
+            type: string
+        allowed_audiences:
+          type: array
+          maxItems: 16
+          items:
+            type: string
+            pattern: "^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$"
+        access_token_ttl_seconds:
+          type: integer
+          minimum: 60
+          maximum: 900
+
+    RotateClientSecretResponse:
+      type: object
+      additionalProperties: false
+      required: [id, tenant_id, client_id, client_secret_once, rotated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        tenant_id:
+          type: string
+          format: uuid
+        client_id:
+          type: string
+        client_secret_once:
+          type: string
+          description: Fresh CSPRNG siam_sec_ secret returned once; previous secret is immediately invalidated.
+        rotated_at:
+          type: string
+          format: date-time
+
     CreateClientAppResponse:
       type: object
       additionalProperties: false
-      required: [id, tenant_id, client_id, app_kind, created_at]
+      required: [id, tenant_id, client_id, app_kind, status, allowed_scopes, allowed_audiences, access_token_ttl_seconds, created_at]
       properties:
         id:
           type: string
@@ -1921,6 +2078,21 @@ components:
           description: Returned only once at creation for confidential clients; stored hashed/sealed.
         app_kind:
           type: string
+        status:
+          type: string
+          enum: [active, disabled, revoked]
+        allowed_scopes:
+          type: array
+          items:
+            type: string
+        allowed_audiences:
+          type: array
+          items:
+            type: string
+        access_token_ttl_seconds:
+          type: integer
+          minimum: 60
+          maximum: 900
         require_dpop:
           type: boolean
         first_party_skip_consent:

@@ -1,11 +1,109 @@
+use std::collections::HashSet;
 use std::net::Ipv4Addr;
 
 use kernel_types::KernelError;
 
 use crate::domain::models::{ALLOWED_OAUTH21_GRANTS, AppKind, NewClientApp};
 
+pub const MAX_ALLOWED_AUDIENCES: usize = 16;
+pub const MIN_ACCESS_TOKEN_TTL_SECONDS: i32 = 60;
+pub const MAX_ACCESS_TOKEN_TTL_SECONDS: i32 = 900;
+pub const DEFAULT_ACCESS_TOKEN_TTL_SECONDS: i32 = 300;
+
 pub const fn default_true() -> bool {
     true
+}
+
+pub const fn default_access_token_ttl() -> i32 {
+    DEFAULT_ACCESS_TOKEN_TTL_SECONDS
+}
+
+/// Validates and deduplicates `allowed_audiences` (max 16 items, safe audience identifier grammar).
+/// Allowed grammar: `^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$` without `..` path-traversal sequences.
+pub fn validate_allowed_audiences(audiences: &[String]) -> Result<Vec<String>, KernelError> {
+    if audiences.len() > MAX_ALLOWED_AUDIENCES {
+        return Err(KernelError::validation_field(
+            "allowed_audiences",
+            format!("must contain at most {MAX_ALLOWED_AUDIENCES} audiences"),
+        ));
+    }
+    let mut normalized = Vec::with_capacity(audiences.len());
+    let mut seen = HashSet::with_capacity(audiences.len());
+    for raw in audiences {
+        let trimmed = raw.trim();
+        if !is_valid_audience_identifier(trimmed) {
+            return Err(KernelError::validation_field(
+                "allowed_audiences",
+                "each audience must match ^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$ without '..'",
+            ));
+        }
+        if seen.insert(trimmed.to_owned()) {
+            normalized.push(trimmed.to_owned());
+        }
+    }
+    Ok(normalized)
+}
+
+fn is_valid_audience_identifier(value: &str) -> bool {
+    if value.is_empty() || value.len() > 128 || value.contains("..") {
+        return false;
+    }
+    let bytes = value.as_bytes();
+    if !bytes[0].is_ascii_alphanumeric() {
+        return false;
+    }
+    bytes
+        .iter()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'/' | b'-'))
+}
+
+/// Validates `access_token_ttl_seconds` within the Salus OAuth 2.1 hard bounds (`60..=900`).
+pub fn validate_access_token_ttl(ttl: i32) -> Result<i32, KernelError> {
+    if !(MIN_ACCESS_TOKEN_TTL_SECONDS..=MAX_ACCESS_TOKEN_TTL_SECONDS).contains(&ttl) {
+        return Err(KernelError::validation_field(
+            "access_token_ttl_seconds",
+            format!(
+                "must be between {MIN_ACCESS_TOKEN_TTL_SECONDS} and {MAX_ACCESS_TOKEN_TTL_SECONDS}"
+            ),
+        ));
+    }
+    Ok(ttl)
+}
+
+/// Validates mutable client app status (`active` or `disabled`).
+pub fn validate_client_status(raw: &str) -> Result<String, KernelError> {
+    match raw.trim() {
+        "active" => Ok("active".to_owned()),
+        "disabled" => Ok("disabled".to_owned()),
+        _ => Err(KernelError::validation_field(
+            "status",
+            "status must be 'active' or 'disabled'",
+        )),
+    }
+}
+
+/// Validates `allowed_scopes` entries (non-empty, safe scope tokens without whitespace).
+pub fn validate_allowed_scopes(scopes: &[String]) -> Result<Vec<String>, KernelError> {
+    let mut normalized = Vec::with_capacity(scopes.len());
+    let mut seen = HashSet::with_capacity(scopes.len());
+    for raw in scopes {
+        let trimmed = raw.trim();
+        let valid = !trimmed.is_empty()
+            && trimmed.len() <= 128
+            && trimmed.bytes().all(|b| {
+                b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'-' | b'*')
+            });
+        if !valid {
+            return Err(KernelError::validation_field(
+                "allowed_scopes",
+                "each scope must be 1..=128 ASCII chars [a-zA-Z0-9._:*-]",
+            ));
+        }
+        if seen.insert(trimmed.to_owned()) {
+            normalized.push(trimmed.to_owned());
+        }
+    }
+    Ok(normalized)
 }
 
 /// Enforces OAuth 2.1 strict PKCE `S256` and blocks legacy `implicit`/`password` grants (`AD-06`).
@@ -61,6 +159,9 @@ pub fn validate_new_client_app_with_mode(
     for uri in &app.redirect_uris {
         validate_redirect_uri(uri, allow_http_redirect_uris)?;
     }
+    let _ = validate_allowed_scopes(&app.allowed_scopes)?;
+    let _ = validate_allowed_audiences(&app.allowed_audiences)?;
+    let _ = validate_access_token_ttl(app.access_token_ttl_seconds)?;
     match app.app_kind {
         AppKind::PublicSpaMobile if app.client_secret_hash.is_some() => {
             return Err(KernelError::validation_field(

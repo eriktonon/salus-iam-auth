@@ -25,6 +25,7 @@ pub fn build_oauth_client_context(
         redirect_uris: app.redirect_uris,
         allowed_grant_types: app.allowed_grant_types,
         allowed_scopes: app.allowed_scopes,
+        allowed_audiences: app.allowed_audiences,
         access_token_ttl_seconds: i64::from(app.access_token_ttl_seconds),
         refresh_token_ttl_seconds: i64::from(tenant.refresh_token_ttl_seconds),
         require_pqc_token_exchange: app.require_pqc_token_exchange,

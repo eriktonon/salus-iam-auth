@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use bc_tenants::{
     AppKind, InMemoryTenantRepository, ProvisionTenantRequest, RegisterClientAppRequest,
-    TenantBotDefenseMode, TenantLifecycleService, TenantRepository, unseal_tenant_hybrid_signer,
-    verify_client_secret_argon2id,
+    TenantBotDefenseMode, TenantLifecycleService, TenantRepository, UpdateClientAppInput,
+    unseal_tenant_hybrid_signer, verify_client_secret_argon2id,
 };
 use kernel_pqc::{CryptoSuiteRegistry, MlKemVariant, SuiteStatus, verify_nist_kats};
 use kernel_types::{CorrelationId, TenantId};
@@ -124,6 +124,8 @@ async fn oauth21_client_app_enforces_pkce_s256_and_blocks_legacy_grants() {
             redirect_uris: vec!["https://app.bank.internal/cb".to_owned()],
             allowed_grant_types: vec!["authorization_code".to_owned()],
             allowed_scopes: vec!["openid".to_owned()],
+            allowed_audiences: Vec::new(),
+            access_token_ttl_seconds: 300,
             require_pqc_token_exchange: false,
             require_dpop: false,
             first_party_skip_consent: true,
@@ -144,6 +146,8 @@ async fn oauth21_client_app_enforces_pkce_s256_and_blocks_legacy_grants() {
             redirect_uris: Vec::new(),
             allowed_grant_types: vec!["password".to_owned()],
             allowed_scopes: vec!["openid".to_owned()],
+            allowed_audiences: Vec::new(),
+            access_token_ttl_seconds: 300,
             require_pqc_token_exchange: false,
             require_dpop: false,
             first_party_skip_consent: true,
@@ -167,6 +171,8 @@ async fn oauth21_client_app_enforces_pkce_s256_and_blocks_legacy_grants() {
                 "urn:ietf:params:oauth:grant-type:token-exchange".to_owned(),
             ],
             allowed_scopes: vec!["orders:read".to_owned()],
+            allowed_audiences: vec!["orders-api".to_owned()],
+            access_token_ttl_seconds: 180,
             require_pqc_token_exchange: true,
             require_dpop: true,
             first_party_skip_consent: false,
@@ -191,6 +197,8 @@ async fn oauth21_client_app_enforces_pkce_s256_and_blocks_legacy_grants() {
             redirect_uris: vec!["http://demo-rp:3000/callback".to_owned()],
             allowed_grant_types: vec!["authorization_code".to_owned()],
             allowed_scopes: vec!["openid".to_owned()],
+            allowed_audiences: Vec::new(),
+            access_token_ttl_seconds: 300,
             require_pqc_token_exchange: false,
             require_dpop: false,
             first_party_skip_consent: false,
@@ -214,6 +222,8 @@ async fn oauth21_client_app_enforces_pkce_s256_and_blocks_legacy_grants() {
             ],
             allowed_grant_types: vec!["authorization_code".to_owned()],
             allowed_scopes: vec!["openid".to_owned(), "profile".to_owned()],
+            allowed_audiences: Vec::new(),
+            access_token_ttl_seconds: 300,
             require_pqc_token_exchange: false,
             require_dpop: true,
             first_party_skip_consent: false,
@@ -235,6 +245,8 @@ async fn oauth21_client_app_enforces_pkce_s256_and_blocks_legacy_grants() {
             redirect_uris: vec!["http://evil.attacker.example.com/cb".to_owned()],
             allowed_grant_types: vec!["authorization_code".to_owned()],
             allowed_scopes: vec!["openid".to_owned()],
+            allowed_audiences: Vec::new(),
+            access_token_ttl_seconds: 300,
             require_pqc_token_exchange: false,
             require_dpop: false,
             first_party_skip_consent: true,
@@ -243,4 +255,217 @@ async fn oauth21_client_app_enforces_pkce_s256_and_blocks_legacy_grants() {
         .await
         .unwrap_err();
     assert_eq!(wan_http_err.status_code(), 400);
+}
+
+#[tokio::test]
+async fn client_app_lifecycle_audiences_ttl_patch_rotate_and_delete() {
+    let repo = Arc::new(InMemoryTenantRepository::new());
+    let vault = Arc::new(
+        PqcEnvelopeVault::generate(
+            "kek-01",
+            "vault://sovereign-iam/master-kek",
+            MlKemVariant::MlKem768,
+        )
+        .unwrap(),
+    );
+    let svc = TenantLifecycleService::new(repo.clone(), vault);
+
+    let tenant = svc
+        .provision_tenant(ProvisionTenantRequest {
+            slug: "wally-plugins".to_owned(),
+            org_name: "Wally Plugins".to_owned(),
+            display_name: "Wally Plugins Realm".to_owned(),
+            is_root_tenant: true,
+            allow_self_registration: false,
+            session_ttl_seconds: 3600,
+            bot_defense_mode: TenantBotDefenseMode::SovereignLanOffline,
+        })
+        .await
+        .unwrap();
+
+    // Validation: TTL out of bounds (59 and 901) -> 400
+    for bad_ttl in [59, 901] {
+        let err = svc
+            .register_client_app(RegisterClientAppRequest {
+                tenant_id: tenant.id,
+                name: "Bad TTL Plugin".to_owned(),
+                app_kind: AppKind::S2sPqcService,
+                pkce_required: true,
+                pkce_challenge_method: "S256".to_owned(),
+                redirect_uris: Vec::new(),
+                allowed_grant_types: vec!["client_credentials".to_owned()],
+                allowed_scopes: vec!["plugin:read".to_owned()],
+                allowed_audiences: vec!["plugin:cost-explorer".to_owned()],
+                access_token_ttl_seconds: bad_ttl,
+                require_pqc_token_exchange: true,
+                require_dpop: false,
+                first_party_skip_consent: true,
+                allow_http_redirect_uris: false,
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(err.status_code(), 400);
+    }
+
+    // Validation: > 16 allowed_audiences -> 400
+    let too_many_auds: Vec<String> = (0..17).map(|i| format!("plugin:svc-{i}")).collect();
+    let too_many_err = svc
+        .register_client_app(RegisterClientAppRequest {
+            tenant_id: tenant.id,
+            name: "Too Many Auds".to_owned(),
+            app_kind: AppKind::S2sPqcService,
+            pkce_required: true,
+            pkce_challenge_method: "S256".to_owned(),
+            redirect_uris: Vec::new(),
+            allowed_grant_types: vec!["client_credentials".to_owned()],
+            allowed_scopes: vec!["plugin:read".to_owned()],
+            allowed_audiences: too_many_auds,
+            access_token_ttl_seconds: 120,
+            require_pqc_token_exchange: true,
+            require_dpop: false,
+            first_party_skip_consent: true,
+            allow_http_redirect_uris: false,
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(too_many_err.status_code(), 400);
+
+    // Validation: unsafe audience characters (wildcard, space, traversal) -> 400
+    for bad_aud in ["plugin:*", "plugin bad", "../etc/passwd", "-leading-dash"] {
+        let err = svc
+            .register_client_app(RegisterClientAppRequest {
+                tenant_id: tenant.id,
+                name: "Bad Aud".to_owned(),
+                app_kind: AppKind::S2sPqcService,
+                pkce_required: true,
+                pkce_challenge_method: "S256".to_owned(),
+                redirect_uris: Vec::new(),
+                allowed_grant_types: vec!["client_credentials".to_owned()],
+                allowed_scopes: vec!["plugin:read".to_owned()],
+                allowed_audiences: vec![bad_aud.to_owned()],
+                access_token_ttl_seconds: 120,
+                require_pqc_token_exchange: true,
+                require_dpop: false,
+                first_party_skip_consent: true,
+                allow_http_redirect_uris: false,
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(err.status_code(), 400, "audience '{bad_aud}' must fail");
+    }
+
+    // Valid creation persists allowed_audiences + TTL
+    let created = svc
+        .register_client_app(RegisterClientAppRequest {
+            tenant_id: tenant.id,
+            name: "Cost Explorer Plugin".to_owned(),
+            app_kind: AppKind::S2sPqcService,
+            pkce_required: true,
+            pkce_challenge_method: "S256".to_owned(),
+            redirect_uris: Vec::new(),
+            allowed_grant_types: vec!["client_credentials".to_owned()],
+            allowed_scopes: vec!["cost:read".to_owned()],
+            allowed_audiences: vec![
+                "plugin:cost-explorer".to_owned(),
+                "plugin:cost-explorer".to_owned(),
+            ],
+            access_token_ttl_seconds: 120,
+            require_pqc_token_exchange: true,
+            require_dpop: false,
+            first_party_skip_consent: true,
+            allow_http_redirect_uris: false,
+        })
+        .await
+        .unwrap();
+    let cid = created.app.client_id.clone();
+    let secret_v1 = created.client_secret_once.unwrap();
+    assert_eq!(created.app.allowed_audiences, vec!["plugin:cost-explorer"]);
+    assert_eq!(created.app.access_token_ttl_seconds, 120);
+    assert_eq!(created.app.status, "active");
+
+    // PATCH: disable + update scopes, audiences, ttl
+    let patched = svc
+        .update_client_app(
+            tenant.id,
+            &cid,
+            UpdateClientAppInput {
+                status: Some("disabled".to_owned()),
+                allowed_scopes: Some(vec!["cost:read".to_owned(), "cost:export".to_owned()]),
+                allowed_audiences: Some(vec!["plugin:cost-explorer-v2".to_owned()]),
+                access_token_ttl_seconds: Some(90),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(patched.status, "disabled");
+    assert_eq!(patched.allowed_scopes, vec!["cost:read", "cost:export"]);
+    assert_eq!(patched.allowed_audiences, vec!["plugin:cost-explorer-v2"]);
+    assert_eq!(patched.access_token_ttl_seconds, 90);
+
+    // Invalid status on PATCH -> 400
+    let bad_status = svc
+        .update_client_app(
+            tenant.id,
+            &cid,
+            UpdateClientAppInput {
+                status: Some("revoked".to_owned()),
+                ..UpdateClientAppInput::default()
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(bad_status.status_code(), 400);
+
+    // Rotate secret: old secret immediately invalid, new secret valid
+    let rotated = svc.rotate_client_app_secret(tenant.id, &cid).await.unwrap();
+    assert!(rotated.client_secret_once.starts_with("siam_sec_"));
+    assert_ne!(rotated.client_secret_once.as_str(), secret_v1.as_str());
+    let new_hash = rotated.app.client_secret_hash.as_deref().unwrap();
+    assert!(verify_client_secret_argon2id(
+        &rotated.client_secret_once,
+        new_hash
+    ));
+    assert!(!verify_client_secret_argon2id(&secret_v1, new_hash));
+
+    // Public client cannot rotate secret -> 422
+    let spa = svc
+        .register_client_app(RegisterClientAppRequest {
+            tenant_id: tenant.id,
+            name: "Public SPA".to_owned(),
+            app_kind: AppKind::PublicSpaMobile,
+            pkce_required: true,
+            pkce_challenge_method: "S256".to_owned(),
+            redirect_uris: vec!["https://spa.example.internal/cb".to_owned()],
+            allowed_grant_types: vec!["authorization_code".to_owned()],
+            allowed_scopes: vec!["openid".to_owned()],
+            allowed_audiences: Vec::new(),
+            access_token_ttl_seconds: 300,
+            require_pqc_token_exchange: false,
+            require_dpop: false,
+            first_party_skip_consent: true,
+            allow_http_redirect_uris: false,
+        })
+        .await
+        .unwrap();
+    let pub_rot_err = svc
+        .rotate_client_app_secret(tenant.id, &spa.app.client_id)
+        .await
+        .unwrap_err();
+    assert_eq!(pub_rot_err.status_code(), 422);
+
+    // Cross-tenant delete fails with 404 (isolation)
+    let other_tid = TenantId::new();
+    let cross_del = svc.delete_client_app(other_tid, &cid).await.unwrap_err();
+    assert_eq!(cross_del.status_code(), 404);
+
+    // Delete succeeds and subsequent lookup returns None; second delete -> 404
+    svc.delete_client_app(tenant.id, &cid).await.unwrap();
+    assert!(
+        repo.find_client_app(tenant.id, &cid)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let del_again = svc.delete_client_app(tenant.id, &cid).await.unwrap_err();
+    assert_eq!(del_again.status_code(), 404);
 }

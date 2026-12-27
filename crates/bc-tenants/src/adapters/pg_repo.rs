@@ -4,13 +4,17 @@ use kernel_types::{KernelError, PaginationQuery, TenantId};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::adapters::pg_apps::{find_client_app_pg, insert_client_app_pg, list_client_apps_pg};
+use crate::adapters::pg_apps::{
+    delete_client_app_pg, find_client_app_pg, insert_client_app_pg, list_client_apps_pg,
+    update_client_app_pg, update_client_app_secret_hash_pg,
+};
 use crate::adapters::pg_keys::{
     PgSigningKeyRow, insert_sealed_key_in_tx, rotate_keys_tx, row_to_meta, row_to_sealed,
 };
 use crate::domain::models::{
     ClientAppRecord, NewClientApp, NewTenantWithKeys, RotateTenantKeysInput,
     SealedSigningKeyRecord, SigningKeyMeta, TenantBotDefenseMode, TenantRecord,
+    UpdateClientAppInput,
 };
 use crate::domain::ports::TenantRepository;
 
@@ -221,6 +225,32 @@ impl TenantRepository for PgTenantRepository {
         page: PaginationQuery,
     ) -> Result<(Vec<ClientAppRecord>, u64), KernelError> {
         list_client_apps_pg(&self.pool, tenant_id, page).await
+    }
+
+    async fn update_client_app(
+        &self,
+        tenant_id: TenantId,
+        client_id: &str,
+        input: UpdateClientAppInput,
+    ) -> Result<ClientAppRecord, KernelError> {
+        update_client_app_pg(&self.pool, tenant_id, client_id, input).await
+    }
+
+    async fn delete_client_app(
+        &self,
+        tenant_id: TenantId,
+        client_id: &str,
+    ) -> Result<bool, KernelError> {
+        delete_client_app_pg(&self.pool, tenant_id, client_id).await
+    }
+
+    async fn update_client_app_secret_hash(
+        &self,
+        tenant_id: TenantId,
+        client_id: &str,
+        new_secret_hash: String,
+    ) -> Result<ClientAppRecord, KernelError> {
+        update_client_app_secret_hash_pg(&self.pool, tenant_id, client_id, new_secret_hash).await
     }
 
     async fn rotate_signing_keys(

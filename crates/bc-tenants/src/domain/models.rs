@@ -5,7 +5,11 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 pub use crate::domain::client_validation::{
-    default_true, validate_new_client_app, validate_new_client_app_with_mode, validate_redirect_uri,
+    DEFAULT_ACCESS_TOKEN_TTL_SECONDS, MAX_ACCESS_TOKEN_TTL_SECONDS, MAX_ALLOWED_AUDIENCES,
+    MIN_ACCESS_TOKEN_TTL_SECONDS, default_access_token_ttl, default_true,
+    validate_access_token_ttl, validate_allowed_audiences, validate_allowed_scopes,
+    validate_client_status, validate_new_client_app, validate_new_client_app_with_mode,
+    validate_redirect_uri,
 };
 
 pub const ALLOWED_OAUTH21_GRANTS: &[&str] = &[
@@ -212,6 +216,8 @@ pub struct ClientAppRecord {
     pub redirect_uris: Vec<String>,
     pub allowed_grant_types: Vec<String>,
     pub allowed_scopes: Vec<String>,
+    #[serde(default)]
+    pub allowed_audiences: Vec<String>,
     pub access_token_ttl_seconds: i32,
     pub require_pqc_token_exchange: bool,
     #[serde(default)]
@@ -222,6 +228,14 @@ pub struct ClientAppRecord {
 }
 
 pub type ClientApp = ClientAppRecord;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateClientAppInput {
+    pub status: Option<String>,
+    pub allowed_scopes: Option<Vec<String>>,
+    pub allowed_audiences: Option<Vec<String>>,
+    pub access_token_ttl_seconds: Option<i32>,
+}
 
 #[derive(Debug, Clone)]
 pub struct RotateTenantKeysInput {
