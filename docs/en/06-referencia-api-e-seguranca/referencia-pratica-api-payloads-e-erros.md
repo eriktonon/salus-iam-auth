@@ -13,8 +13,8 @@ This guide provides copy-paste `curl` commands, concrete JSON request and respon
 
 - **In-Server Interactive API Portal (Zero-CDN HTML):** `http://127.0.0.1:8460/docs`
 - **Live OpenAPI 3.1 Specification:** `http://127.0.0.1:8460/openapi.yaml` (alias `/api/v1/openapi.yaml`)
-- **Runnable Node.js, Python, Go, and Rust code recipes:** [plugar-salus-em-5-minutos-nodejs-python-go-rust](../05-integracao-de-produtos/plugar-salus-em-5-minutos-nodejs-python-go-rust.md)
-- **Full route map, gRPC `:8461`, and Prometheus `:8462` metrics:** [contrato-http-grpc-probes-e-metricas](contrato-http-grpc-probes-e-metricas.md)
+- **Runnable Node.js, Python, Go, and Rust code recipes:** [Plug Salus in 5 Minutes: Node.js, Python, Go, and Rust](../05-integracao-de-produtos/plugar-salus-em-5-minutos-nodejs-python-go-rust.md)
+- **Full route map, gRPC `:8461`, and Prometheus `:8462` metrics:** [HTTP, gRPC, probes and metrics contract](contrato-http-grpc-probes-e-metricas.md)
 
 ---
 

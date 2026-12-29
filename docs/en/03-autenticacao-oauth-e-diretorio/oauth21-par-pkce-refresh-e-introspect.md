@@ -9,7 +9,7 @@ version: "1.1.0"
 
 # OAuth 2.1: PAR, PKCE, refresh and introspect
 
-The tenant exposes OAuth 2.1 and OIDC Core at `/t/{slug}/oauth2/*`. Discovery announces PAR, PKCE `S256`, `client_secret_basic` (`Authorization: Basic`), `/oauth2/userinfo`, `Ed25519` (RFC 9864) / `EdDSA`, and `dpop_signing_alg_values_supported` (`ML-DSA-65`, `MLDSA65-Ed25519-SHA512`, `Ed25519`, `EdDSA`). Implicit flow is excluded. Runnable Node.js, Python, Go, and Rust examples: [plugar-salus-em-5-minutos-nodejs-python-go-rust](../05-integracao-de-produtos/plugar-salus-em-5-minutos-nodejs-python-go-rust.md).
+The tenant exposes OAuth 2.1 and OIDC Core at `/t/{slug}/oauth2/*`. Discovery announces PAR, PKCE `S256`, `client_secret_basic` (`Authorization: Basic`), `/oauth2/userinfo`, `Ed25519` (RFC 9864) / `EdDSA`, and `dpop_signing_alg_values_supported` (`ML-DSA-65`, `MLDSA65-Ed25519-SHA512`, `Ed25519`, `EdDSA`). Implicit flow is excluded. Runnable Node.js, Python, Go, and Rust examples: [Plug Salus in 5 Minutes: Node.js, Python, Go, and Rust](../05-integracao-de-produtos/plugar-salus-em-5-minutos-nodejs-python-go-rust.md).
 
 On unauthenticated browser requests (`Accept: text/html`), `GET /t/{slug}/oauth2/authorize` redirects `302 -> /t/{slug}/login` (WCAG 2.1 AA Hosted Login UI) and, when `first_party_skip_consent=false`, to `/t/{slug}/consent`. Non-HTML API calls without a session receive JSON `401`.
 
@@ -57,7 +57,7 @@ REQUEST_URI="$(printf '%s' "${PAR_RESP}" | jq -r '.request_uri')"
 
 ## 2. Authorize with a Phantom session
 
-Log in first ([login-phantom-argon2-e-sessoes](login-phantom-argon2-e-sessoes.md)) and reuse the cookie jar.
+Log in first ([Phantom login, Argon2id and sessions](login-phantom-argon2-e-sessoes.md)) and reuse the cookie jar.
 
 ```bash
 curl -fsS -b /tmp/salus-cookie.jar -D - -o /dev/null \
@@ -86,11 +86,11 @@ curl -fsS "http://127.0.0.1:8460/t/${TENANT_SLUG}/oauth2/userinfo" \
 
 `/oauth2/token` response: `access_token` (`typ: "at+jwt"`, `token_use: "access"`), `token_type` (`Bearer` or `DPoP`), `expires_in`, and when applicable `id_token` (`token_use: "id"`, strictly for RP login callbacks — never send `id_token` as an API `Bearer` token) and `refresh_token`. Headers include `Cache-Control: no-store`.
 
-The same endpoint accepts `grant_type=refresh_token`, `grant_type=client_credentials`, and RFC 8693 (`urn:ietf:params:oauth:grant-type:token-exchange`). PQC S2S + `DPoP`: [s2s-iam-pqc-sdk-rfc8693-e-zanzibar](../05-integracao-de-produtos/s2s-iam-pqc-sdk-rfc8693-e-zanzibar.md).
+The same endpoint accepts `grant_type=refresh_token`, `grant_type=client_credentials`, and RFC 8693 (`urn:ietf:params:oauth:grant-type:token-exchange`). PQC S2S + `DPoP`: [S2S with iam-pqc-sdk, RFC 8693, Post-Quantum DPoP, and Zanzibar](../05-integracao-de-produtos/s2s-iam-pqc-sdk-rfc8693-e-zanzibar.md).
 
 ## 4. Refresh and reuse
 
-Refresh is single-use. Presenting a consumed refresh revokes the family and the associated Phantom session. Alert and SQL: [alertas-prometheus-e-playbooks](../02-operacao-e-deploy/alertas-prometheus-e-playbooks.md).
+Refresh is single-use. Presenting a consumed refresh revokes the family and the associated Phantom session. Alert and SQL: [Prometheus alerts and playbooks](../02-operacao-e-deploy/alertas-prometheus-e-playbooks.md).
 
 ```bash
 curl -fsS -X POST "http://127.0.0.1:8460/t/${TENANT_SLUG}/oauth2/token" \
@@ -129,4 +129,4 @@ Introspect returns `active` and, if active, claims. Revoke returns `{"revoked": 
 | `404` | `NOT_FOUND` | Unknown slug |
 | `409` | `CONFLICT` | Code or refresh already consumed |
 
-Classic RP (GitLab, Grafana, Kubernetes): [oidc-relying-parties-gitlab-grafana-k8s](../05-integracao-de-produtos/oidc-relying-parties-gitlab-grafana-k8s.md).
+Classic RP (GitLab, Grafana, Kubernetes): [OIDC Relying Parties: GitLab, Grafana and Kubernetes](../05-integracao-de-produtos/oidc-relying-parties-gitlab-grafana-k8s.md).

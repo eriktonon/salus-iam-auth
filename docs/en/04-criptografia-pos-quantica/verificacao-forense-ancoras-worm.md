@@ -114,4 +114,4 @@ Fails closed if Ed25519, ML-DSA-65 or SLH-DSA diverges, or if the SLH-DSA public
 
 ## 5. What GET does not replace
 
-Do not treat the GET JSON as an SDK proof. Hybrid signatures and the SLH public key are missing. For full forensics, read `audit.worm_anchors` (including persisted signature material) and build the proof. Backup: [backup-restore-upgrade-e-rotacao](../02-operacao-e-deploy/backup-restore-upgrade-e-rotacao.md).
+Do not treat the GET JSON as an SDK proof. Hybrid signatures and the SLH public key are missing. For full forensics, read `audit.worm_anchors` (including persisted signature material) and build the proof. Backup: [Backup, restore, upgrade and rotation](../02-operacao-e-deploy/backup-restore-upgrade-e-rotacao.md).

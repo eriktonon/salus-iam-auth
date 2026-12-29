@@ -242,7 +242,7 @@ DATABASE_URL="postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@127.0.0.1:8469/
 
 ## Integrating Consumers: Lastro, Rust Microservices & Wally West
 
-Full recipes live in [docs/en/05-integracao-de-produtos/wally-west-aegis-e-novos-produtos.md](docs/en/05-integracao-de-produtos/wally-west-aegis-e-novos-produtos.md) and [docs/sdk-integration-guide.md](docs/sdk-integration-guide.md).
+Full recipes live in [docs/en/05-integracao-de-produtos/wally-west-aegis-e-novos-produtos.md](docs/en/05-integracao-de-produtos/wally-west-aegis-e-novos-produtos.md) and [docs/en/sdk-integration-guide.md](docs/en/sdk-integration-guide.md).
 
 ### 1. Lastro (`backup-control`) — Pure-Go `cloudflare/circl` (`28.4 µs`) + Rust `ML-DSA-65` DPoP Agent
 
@@ -356,7 +356,7 @@ See [.env.example](.env.example) for the full template.
 
 ## Documentation (`32` Bilingual Operational & Scientific Guides)
 
-Portuguese guides live in `docs/` ([docs/manifest.json](docs/manifest.json)) and English guides live in `docs/en/` ([docs/en/manifest.json](docs/en/manifest.json)) with 1:1 matching slugs (`version: "1.1.0"`). Open limits and roadmap items are consolidated exclusively in [docs/en/02-operacao-e-deploy/roadmap-limites-e-features.md](docs/en/02-operacao-e-deploy/roadmap-limites-e-features.md).
+Portuguese guides live in `docs/` ([docs/manifest.json](docs/manifest.json)) and English guides live in `docs/en/` ([docs/en/manifest.json](docs/en/manifest.json)) with 1:1 matching slugs (`version: "1.2.0"`). Open limits and roadmap items are consolidated exclusively in [docs/en/02-operacao-e-deploy/roadmap-limites-e-features.md](docs/en/02-operacao-e-deploy/roadmap-limites-e-features.md).
 
 | Track | Guides in `docs/en/` |
 | :--- | :--- |
@@ -371,9 +371,9 @@ Portuguese guides live in `docs/` ([docs/manifest.json](docs/manifest.json)) and
 
 - [ARCHITECTURE-SPINE.md](ARCHITECTURE-SPINE.md) · [SPEC.md](SPEC.md) · [CHANGELOG.md](CHANGELOG.md)
 - [docs/contracts/openapi-v1.yaml](docs/contracts/openapi-v1.yaml) · [docs/contracts/authz-v1.proto](docs/contracts/authz-v1.proto)
-- [docs/contracts/salus-consumer-contract.md](docs/contracts/salus-consumer-contract.md) · [EN](docs/en/contracts/salus-consumer-contract.md)
-- [docs/contracts/sovereign-iam-api-contract.md](docs/contracts/sovereign-iam-api-contract.md) · [EN](docs/en/contracts/sovereign-iam-api-contract.md)
-- [docs/database-model.md](docs/database-model.md) · [docs/sdk-integration-guide.md](docs/sdk-integration-guide.md) · [docs/runbook-sre.md](docs/runbook-sre.md) · [docs/security-audit-report.md](docs/security-audit-report.md)
+- [docs/en/contracts/salus-consumer-contract.md](docs/en/contracts/salus-consumer-contract.md) · [PT-BR](docs/contracts/salus-consumer-contract.md)
+- [docs/en/contracts/sovereign-iam-api-contract.md](docs/en/contracts/sovereign-iam-api-contract.md) · [PT-BR](docs/contracts/sovereign-iam-api-contract.md)
+- [docs/en/database-model.md](docs/en/database-model.md) · [docs/en/sdk-integration-guide.md](docs/en/sdk-integration-guide.md) · [docs/en/runbook-sre.md](docs/en/runbook-sre.md) · [docs/en/security-audit-report.md](docs/en/security-audit-report.md)
 
 ---
 

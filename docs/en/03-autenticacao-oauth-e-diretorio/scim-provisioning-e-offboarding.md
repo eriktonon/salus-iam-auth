@@ -11,7 +11,7 @@ version: "1.1.0"
 
 SCIM 2.0 provisions and disables tenant principals and groups. The SCIM token is issued at `POST /api/v1/tenants/{id}/scim/tokens` and lasts 90 days. Routes `/t/{slug}/scim/v2/*` require `Authorization: Bearer` with that token and scope `scim:users:write` or `scim:groups:write`.
 
-Emergency offboarding is in the [runbook](../runbook-sre.md), section 5. Admin directory without SCIM: [diretorio-usuarios-admin](diretorio-usuarios-admin.md).
+Emergency offboarding is in the [runbook](../runbook-sre.md), section 5. Admin directory without SCIM: [Admin user directory](diretorio-usuarios-admin.md).
 
 ## Issue a token
 

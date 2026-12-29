@@ -101,4 +101,4 @@ Clone: finish with a `sign_count` that does not advance must fail. The test cite
 | `404` | `NOT_FOUND` | Unknown tenant or principal |
 | `409` | `CONFLICT` | Credential already registered |
 
-A Passkey can also serve as a BotDefense Tier 1 proof when the authenticator completes the assertion on the defense flow. Challenge/verify: [botdefense-tiers-e-attestacao](../06-referencia-api-e-seguranca/botdefense-tiers-e-attestacao.md).
+A Passkey can also serve as a BotDefense Tier 1 proof when the authenticator completes the assertion on the defense flow. Challenge/verify: [BotDefense: tiers and attestation](../06-referencia-api-e-seguranca/botdefense-tiers-e-attestacao.md).

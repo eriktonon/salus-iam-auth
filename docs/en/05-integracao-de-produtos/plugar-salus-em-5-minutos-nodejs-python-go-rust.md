@@ -15,7 +15,7 @@ When `iam-server` is running locally ([60-Second Quickstart](../02-operacao-e-de
 
 - **Interactive API Portal (Zero-CDN):** `http://127.0.0.1:8460/docs`
 - **Live OpenAPI 3.1 Specification:** `http://127.0.0.1:8460/openapi.yaml` (or `/api/v1/openapi.yaml`)
-- **Complete payloads & troubleshooting reference:** [referencia-pratica-api-payloads-e-erros](../06-referencia-api-e-seguranca/referencia-pratica-api-payloads-e-erros.md)
+- **Complete payloads & troubleshooting reference:** [Practical API Reference: Payloads, Workflows, and Error Troubleshooting](../06-referencia-api-e-seguranca/referencia-pratica-api-payloads-e-erros.md)
 
 ---
 
@@ -811,6 +811,6 @@ pub async fn salus_auth_middleware(
 
 ## 4. Next Steps
 
-- Test `curl` calls, inspect every JSON request/response payload, and fix `401`/`403`/`422`/`431` errors in seconds: [referencia-pratica-api-payloads-e-erros](../06-referencia-api-e-seguranca/referencia-pratica-api-payloads-e-erros.md).
-- Model hierarchical RBAC + ReBAC + ABAC permissions in Zanzibar: [zanzibar-schema-tuples-check-e-zookie](zanzibar-schema-tuples-check-e-zookie.md).
-- Review production reference integrations (Lastro, Wally West, and Aegis): [wally-west-aegis-e-novos-produtos](wally-west-aegis-e-novos-produtos.md).
+- Test `curl` calls, inspect every JSON request/response payload, and fix `401`/`403`/`422`/`431` errors in seconds: [Practical API Reference: Payloads, Workflows, and Error Troubleshooting](../06-referencia-api-e-seguranca/referencia-pratica-api-payloads-e-erros.md).
+- Model hierarchical RBAC + ReBAC + ABAC permissions in Zanzibar: [Zanzibar: schema, tuples, Check and Zookie](zanzibar-schema-tuples-check-e-zookie.md).
+- Review production reference integrations (Lastro, Wally West, and Aegis): [Wally West, Aegis, Lastro and new products](wally-west-aegis-e-novos-produtos.md).

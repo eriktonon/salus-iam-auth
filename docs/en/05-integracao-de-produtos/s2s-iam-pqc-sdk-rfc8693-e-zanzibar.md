@@ -9,7 +9,7 @@ version: "1.1.0"
 
 # S2S with iam-pqc-sdk, RFC 8693, Post-Quantum DPoP, and Zanzibar
 
-Service-to-service calls in `v1.1.0` use `s2s_pqc_service` applications (`require_dpop: true`), `client_credentials` or RFC 8693 Token Exchange, **Auth 2027** post-quantum signatures (3-part **RFC 10073** `MLDSA65-Ed25519-SHA512` or **RFC 9964 `AKP`** `ML-DSA-65`), and **RFC 9449 `DPoP`** proofs calibrated below the `8,192 B` L7 proxy header budget. Runnable Rust and Go (`cloudflare/circl` `28.4 µs`) recipes live in [plugar-salus-em-5-minutos-nodejs-python-go-rust](plugar-salus-em-5-minutos-nodejs-python-go-rust.md) and [docs/sdk-integration-guide.md](../sdk-integration-guide.md).
+Service-to-service calls in `v1.1.0` use `s2s_pqc_service` applications (`require_dpop: true`), `client_credentials` or RFC 8693 Token Exchange, **Auth 2027** post-quantum signatures (3-part **RFC 10073** `MLDSA65-Ed25519-SHA512` or **RFC 9964 `AKP`** `ML-DSA-65`), and **RFC 9449 `DPoP`** proofs calibrated below the `8,192 B` L7 proxy header budget. Runnable Rust and Go (`cloudflare/circl` `28.4 µs`) recipes live in [Plug Salus in 5 Minutes: Node.js, Python, Go, and Rust](plugar-salus-em-5-minutos-nodejs-python-go-rust.md) and [docs/sdk-integration-guide.md](../sdk-integration-guide.md).
 
 ## 1. Register the S2S client (or via `salus bootstrap apply`)
 

@@ -167,7 +167,7 @@ curl -fsS http://127.0.0.1:8460/health | jq '{status, pqc_kat_verified, active_s
 set -a && . ./.env && set +a
 mkdir -p ./out-creds
 
-# Realm de demonstracao ('acme') — ou use examples/lastro-bootstrap.json para Lastro Four-Eyes + Agente PQC
+# Realm de demonstração ('acme') — ou use examples/lastro-bootstrap.json para Lastro Four-Eyes + Agente PQC
 salus bootstrap apply \
   --url http://127.0.0.1:8460 \
   --setup-token "${IAM_BOOTSTRAP_SETUP_TOKEN}" \
@@ -190,7 +190,7 @@ AUD="$(jq -r '.audience' ./out-creds/salus-agent-creds.json)"
 
 curl -fsS "${ISSUER}/.well-known/pqc-jwks.json" > ./out-creds/pqc-jwks.json
 
-# Troca token PQC sender-constrained validando orcamento HTTP < 8.192 B
+# Troca token PQC sender-constrained validando orçamento HTTP < 8.192 B
 EXCHANGE="$(salus token exchange \
   --issuer "${ISSUER}" \
   --client-id "${CLIENT_ID}" \
@@ -202,7 +202,7 @@ EXCHANGE="$(salus token exchange \
 TOKEN="$(printf '%s' "${EXCHANGE}" | jq -r '.token.access_token')"
 salus verify token --token "${TOKEN}" --jwks-file ./out-creds/pqc-jwks.json --issuer "${ISSUER}" --audience "${AUD}" | jq .
 
-# Executa KATs deterministicos e benchmark em microssegundos para X-Wing, ML-DSA-65 e RFC 10073
+# Executa KATs determinísticos e benchmark em microssegundos para X-Wing, ML-DSA-65 e RFC 10073
 salus kat-bench --iterations 200 | jq .
 ```
 
@@ -232,7 +232,7 @@ cp .env.example .env
 docker compose config -q
 docker compose up -d --build
 
-# Gere backup custom verificado por SHA-256 e valide o arquivo sem conexao destrutiva:
+# Gere backup custom verificado por SHA-256 e valide o arquivo sem conexão destrutiva:
 DATABASE_URL="postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@127.0.0.1:8469/${POSTGRES_DB}?sslmode=prefer" \
   ./scripts/db-backup.sh --tag prod-snapshot
 ./scripts/db-restore.sh --verify-only --backup-dir ./backups
@@ -356,7 +356,7 @@ Consulte [.env.example](.env.example) para o template completo.
 
 ## Documentação (`32` Guias Operacionais e Científicos Bilíngues)
 
-Os guias em português vivem em `docs/` ([docs/manifest.json](docs/manifest.json)) e os guias em inglês em `docs/en/` ([docs/en/manifest.json](docs/en/manifest.json)) com slugs 1:1 idênticos (`version: "1.1.0"`). Limites abertos e itens de roadmap estão consolidados exclusivamente em [docs/02-operacao-e-deploy/roadmap-limites-e-features.md](docs/02-operacao-e-deploy/roadmap-limites-e-features.md).
+Os guias em português vivem em `docs/` ([docs/manifest.json](docs/manifest.json)) e os guias em inglês em `docs/en/` ([docs/en/manifest.json](docs/en/manifest.json)) com slugs 1:1 idênticos (`version: "1.2.0"`). Limites abertos e itens de roadmap estão consolidados exclusivamente em [docs/02-operacao-e-deploy/roadmap-limites-e-features.md](docs/02-operacao-e-deploy/roadmap-limites-e-features.md).
 
 | Trilha | Guias em `docs/` |
 | :--- | :--- |

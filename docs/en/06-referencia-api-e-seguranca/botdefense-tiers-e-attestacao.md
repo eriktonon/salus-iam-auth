@@ -9,7 +9,7 @@ version: "1.1.0"
 
 # BotDefense: tiers and attestation
 
-Login, registration, federated exchange, and recovery go through `BotDefensePort` before PostgreSQL and Argon2id. Recipe 4 of the [SDK guide](../sdk-integration-guide.md) has the proof JSON. Login Passkeys: [passkeys-webauthn-fido2](../03-autenticacao-oauth-e-diretorio/passkeys-webauthn-fido2.md). SCIM: [scim-provisioning-e-offboarding](../03-autenticacao-oauth-e-diretorio/scim-provisioning-e-offboarding.md).
+Login, registration, federated exchange, and recovery go through `BotDefensePort` before PostgreSQL and Argon2id. Recipe 4 of the [SDK guide](../sdk-integration-guide.md) has the proof JSON. Login Passkeys: [WebAuthn FIDO2 Passkeys](../03-autenticacao-oauth-e-diretorio/passkeys-webauthn-fido2.md). SCIM: [SCIM 2.0: provisioning and offboarding](../03-autenticacao-oauth-e-diretorio/scim-provisioning-e-offboarding.md).
 
 In `v1.1.0`, `hmac_tag_b64u` cryptographically binds the issued `required_tier`: submitting a Tier-0 `hmac_nonce_v1` proof against a challenge that demanded `tier1_offline_attest` fails closed. Browser users authenticating through the Hosted Login UI (`/t/{slug}/login`) have CSRF and BotDefense handled transparently server-side.
 

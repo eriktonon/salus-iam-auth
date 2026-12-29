@@ -15,7 +15,7 @@ Para implantações corporativas de alta disponibilidade com cofre HTTP KV v2 de
 
 ---
 
-## 1. Gerar `.env` (`0600`) e subir a stack self-contained
+## 1. Gerar `.env` (`0600`) e subir a stack autossuficiente
 
 Se você já possui o binário `salus` no `PATH` local, execute `salus quickstart init`. Caso esteja usando apenas Docker sem toolchain Rust instalada no host, o comando `salus` também pode ser invocado via container após o build.
 

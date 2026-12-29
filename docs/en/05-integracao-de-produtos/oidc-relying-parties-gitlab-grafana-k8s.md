@@ -55,7 +55,7 @@ curl -fsS "http://127.0.0.1:8460/t/${TENANT_SLUG}/.well-known/jwks.json" \
 
 Expect `OKP` / `Ed25519` / `EdDSA`. After `keys:rotate`, JWKS lists `active` and `retiring` keys.
 
-PAR/authorize/token flow: [oauth21-par-pkce-refresh-e-introspect](../03-autenticacao-oauth-e-diretorio/oauth21-par-pkce-refresh-e-introspect.md).
+PAR/authorize/token flow: [OAuth 2.1: PAR, PKCE, refresh and introspect](../03-autenticacao-oauth-e-diretorio/oauth21-par-pkce-refresh-e-introspect.md).
 
 ## GitLab
 
@@ -105,7 +105,7 @@ The apiserver validates an `EdDSA` JWT against the issuer. Do not send a 4-part 
 
 ## Upstream federation
 
-IdP registration: `POST /api/v1/tenants/{id}/idps` with `auto_merge_by_email: false`. Assertion exchange: `POST /t/{slug}/federation/{idp_id}/exchange`. See [federacao-idps-e-anti-auto-merge](../03-autenticacao-oauth-e-diretorio/federacao-idps-e-anti-auto-merge.md).
+IdP registration: `POST /api/v1/tenants/{id}/idps` with `auto_merge_by_email: false`. Assertion exchange: `POST /t/{slug}/federation/{idp_id}/exchange`. See [IdP federation and anti-auto-merge](../03-autenticacao-oauth-e-diretorio/federacao-idps-e-anti-auto-merge.md).
 
 ## Errors
 

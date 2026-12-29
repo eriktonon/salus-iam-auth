@@ -11,7 +11,7 @@ version: "1.1.0"
 
 An `ML-DSA-65` signature measures `3,309` bytes (`4,412` Base64URL chars) and an **RFC 10073** composite signature measures `3,373` bytes (`4,498` Base64URL chars). HTTP cookies have a `4,096`-byte ceiling (`rfc6265bis-22`), while L7 reverse proxies (NGINX, Envoy, ALB) enforce an `8,192`-byte HTTP header ceiling. To match the physical limits of every transport channel, Salus coordinates four modalities in `v1.1.0` (`AD-04`, `AD-11`, `AD-12`).
 
-Normative detail: [padrao-auth-2027-xwing-rfc10073-e-dpop](padrao-auth-2027-xwing-rfc10073-e-dpop.md). Runnable code recipes: [plugar-salus-em-5-minutos-nodejs-python-go-rust](../05-integracao-de-produtos/plugar-salus-em-5-minutos-nodejs-python-go-rust.md).
+Normative detail: [Auth 2027 Standard: X-Wing, RFC 10073, RFC 9964 and Post-Quantum DPoP](padrao-auth-2027-xwing-rfc10073-e-dpop.md). Runnable code recipes: [Plug Salus in 5 Minutes: Node.js, Python, Go, and Rust](../05-integracao-de-produtos/plugar-salus-em-5-minutos-nodejs-python-go-rust.md).
 
 ## 1. Phantom Session Cookie
 
@@ -63,7 +63,7 @@ For `require_dpop = true` clients, keep `Authorization: DPoP <at+jwt>` + `DPoP: 
 | S2S microservice / runner without DPoP | 3-part **RFC 10073** (`MLDSA65-Ed25519-SHA512`) |
 | Autonomous agent / Zero-Trust S2S (`require_dpop`) | **Profile 1** or **Profile 2** `DPoP` (`< 8,192 B`) |
 
-Tenant key rotation keeps `active` and `retiring` on both JWKS documents. See [envelope-vault-master-seed-e-rotacao-de-chaves](envelope-vault-master-seed-e-rotacao-de-chaves.md).
+Tenant key rotation keeps `active` and `retiring` on both JWKS documents. See [Vault envelope, master seed and key rotation](envelope-vault-master-seed-e-rotacao-de-chaves.md).
 
 ## Check cookie size
 

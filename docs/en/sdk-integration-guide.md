@@ -3,8 +3,8 @@
 This guide presents four reproducible recipes for attaching web/mobile applications, standard OIDC Relying Parties (GitLab, Grafana, Kubernetes), polyglot microservices (Rust, Go, Node.js, Python) / AI agents, and external identity providers to the **Salus IAM Auth** API (`v1.1.0`, runtime **Sovereign IAM**, `:8460` REST/OIDC/Hosted UI/SCIM and `:8461` HTTP/2 gRPC AuthZ). The local template serves HTTP on `:8460` when `IAM_TLS_ENABLED=false`; HTTPS applies when TLS is enabled. Consumers such as Lastro, Wally West, and Aegis operate as Relying Party + PEP; see [salus-consumer-contract.md](contracts/salus-consumer-contract.md).
 
 > **Developer Shortcuts (`v1.1.0`):**
-> - **5-Minute Plug-and-Play Cookbook (Node.js, Python, Go, and Rust):** [plugar-salus-em-5-minutos-nodejs-python-go-rust.md](05-integracao-de-produtos/plugar-salus-em-5-minutos-nodejs-python-go-rust.md)
-> - **Practical API Payloads, `curl` & Error Troubleshooting Reference:** [referencia-pratica-api-payloads-e-erros.md](06-referencia-api-e-seguranca/referencia-pratica-api-payloads-e-erros.md)
+> - **5-Minute Plug-and-Play Cookbook (Node.js, Python, Go, and Rust):** [Plug Salus in 5 Minutes: Node.js, Python, Go, and Rust](05-integracao-de-produtos/plugar-salus-em-5-minutos-nodejs-python-go-rust.md)
+> - **Practical API Payloads, `curl` & Error Troubleshooting Reference:** [Practical API Reference: Payloads, Workflows, and Error Troubleshooting](06-referencia-api-e-seguranca/referencia-pratica-api-payloads-e-erros.md)
 > - **Built-in Interactive API Portal (Zero-CDN HTML5):** `GET http://127.0.0.1:8460/docs` · Live OpenAPI 3.1: `GET http://127.0.0.1:8460/openapi.yaml` (alias `/api/v1/openapi.yaml`)
 > - **Formal Contracts:** [sovereign-iam-api-contract.md](contracts/sovereign-iam-api-contract.md) · [openapi-v1.yaml](../contracts/openapi-v1.yaml) · [authz-v1.proto](../contracts/authz-v1.proto) · [crates/iam-pqc-sdk](../../crates/iam-pqc-sdk/src/lib.rs)
 
@@ -142,7 +142,7 @@ curl -fsS --cacert /etc/sovereign-iam/certs/internal-root-ca.crt \
   -H "X-Bot-Attestation: ${BOT_ATTESTATION_TOKEN}" \
   -d '{
     "email": "alice@acme.internal",
-    "password": "<SENHA_USUARIO>",
+    "password": "<USER_PASSWORD>",
     "totp_code": "123456"
   }' | jq .
 ```
@@ -258,7 +258,7 @@ jwt:
         - k8s-cluster-apiserver
       certificateAuthority: |
         -----BEGIN CERTIFICATE-----
-        <CONTEUDO_INTERNAL_ROOT_CA_CRT>
+        <INTERNAL_ROOT_CA_CRT_CONTENT>
         -----END CERTIFICATE-----
     claimMappings:
       username:
@@ -310,7 +310,7 @@ For service-to-service (S2S) calls, CI/CD runners, and human-agent delegation in
 
 - **Profile 1 (`~5.7 KB` `< 8 KB`):** `requested_token_type = "urn:ietf:params:oauth:token-type:pqc-composite-jws"` (`RFC 10073`) + `Ed25519` `DPoP` proof.
 - **Profile 2 (`~7.9 KB` `< 8 KB`):** `requested_token_type = "urn:ietf:params:oauth:token-type:access_token"` (compact `~680 B` `EdDSA` `at+jwt` carrying `cnf.jkt`) + **`ML-DSA-65` `AKP`** `DPoP` proof (used by Lastro `backup-agent` and verified in pure-Go `cloudflare/circl` in `28.4 µs`).
-- **Complete Polyglot Examples (Node.js `jose`, Python `PyJWT`, Go `cloudflare/circl` `mldsa65`, and Rust Axum):** see [plugar-salus-em-5-minutos-nodejs-python-go-rust.md](05-integracao-de-produtos/plugar-salus-em-5-minutos-nodejs-python-go-rust.md).
+- **Complete Polyglot Examples (Node.js `jose`, Python `PyJWT`, Go `cloudflare/circl` `mldsa65`, and Rust Axum):** see [Plug Salus in 5 Minutes: Node.js, Python, Go, and Rust](05-integracao-de-produtos/plugar-salus-em-5-minutos-nodejs-python-go-rust.md).
 
 ```mermaid
 sequenceDiagram

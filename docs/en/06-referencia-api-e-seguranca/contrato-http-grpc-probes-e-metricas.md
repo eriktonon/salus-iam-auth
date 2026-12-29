@@ -9,7 +9,7 @@ version: "1.1.0"
 
 # HTTP, gRPC, probes and metrics contract
 
-This guide maps the real surface in `bins/iam-server/src/handlers/mod.rs` and gRPC on `:8461` in `v1.1.0`. Practical `curl` examples, JSON payloads, and the 10-second troubleshooting table live in [referencia-pratica-api-payloads-e-erros](referencia-pratica-api-payloads-e-erros.md), alongside:
+This guide maps the real surface in `bins/iam-server/src/handlers/mod.rs` and gRPC on `:8461` in `v1.1.0`. Practical `curl` examples, JSON payloads, and the 10-second troubleshooting table live in [Practical API Reference: Payloads, Workflows, and Error Troubleshooting](referencia-pratica-api-payloads-e-erros.md), alongside:
 
 - Built-in Zero-CDN interactive API portal: `GET http://127.0.0.1:8460/docs` and `GET http://127.0.0.1:8460/openapi.yaml`
 - [docs/contracts/openapi-v1.yaml](../../contracts/openapi-v1.yaml)
@@ -25,7 +25,7 @@ This guide maps the real surface in `bins/iam-server/src/handlers/mod.rs` and gR
 | `127.0.0.1:8462` | `/metrics`, `/health`, `/ready` |
 | `127.0.0.1:8469` | PostgreSQL 16 |
 
-Local template: HTTP. TLS: [tls-pqc-preflight-e-probes](../02-operacao-e-deploy/tls-pqc-preflight-e-probes.md).
+Local template: HTTP. TLS: [PQC TLS, preflight and probes](../02-operacao-e-deploy/tls-pqc-preflight-e-probes.md).
 
 ## Error envelope
 
@@ -134,4 +134,4 @@ curl -fsS http://127.0.0.1:8462/metrics
 
 Exported series in `v1.1.0`: `iam_pqc_kat_verified`, `iam_db_pool_connections_active`, `iam_db_pool_connections_idle`, `iam_db_pool_connections_wait_ms`, `iam_argon2_semaphore_available`, `iam_argon2_semaphore_rejected_total`, `iam_bot_defense_decisions_total{verdict}`, `iam_refresh_token_reuse_detected_total`, `iam_security_events_total{event="REFRESH_TOKEN_REUSE_DETECTED"}`, `iam_tls_certificate_not_after_timestamp_seconds`, `iam_authz_zookie_lag`, `iam_outbox_pending_events`, `iam_worm_anchors_sealed_total`, and the `iam_authz_check_duration_seconds_{bucket,sum,count}{path="check"}` histogram.
 
-Prometheus alert rules and playbooks: [alertas-prometheus-e-playbooks](../02-operacao-e-deploy/alertas-prometheus-e-playbooks.md). Long playbooks: [docs/runbook-sre.md](../runbook-sre.md). White-box report: [docs/security-audit-report.md](../security-audit-report.md).
+Prometheus alert rules and playbooks: [Prometheus alerts and playbooks](../02-operacao-e-deploy/alertas-prometheus-e-playbooks.md). Long playbooks: [docs/runbook-sre.md](../runbook-sre.md). White-box report: [docs/security-audit-report.md](../security-audit-report.md).

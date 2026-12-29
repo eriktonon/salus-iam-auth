@@ -57,7 +57,7 @@ If any is empty, `docker compose` aborts before creating a container.
 docker compose --env-file .env config -q
 ```
 
-Compose does not mount TLS certificates. See [tls-pqc-preflight-e-probes](tls-pqc-preflight-e-probes.md).
+Compose does not mount TLS certificates. See [PQC TLS, preflight and probes](tls-pqc-preflight-e-probes.md).
 
 ## Preflight before `up`
 
