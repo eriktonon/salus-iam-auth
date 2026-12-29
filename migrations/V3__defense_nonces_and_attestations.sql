@@ -120,7 +120,7 @@ CREATE TABLE defense.client_device_keys (
 
 CREATE INDEX IF NOT EXISTS idx_client_device_keys_active_lookup
     ON defense.client_device_keys (tenant_id, public_key_thumbprint_sha256)
-    INCLUDE (attestation_kind, suite_id, ed25519_pub_b64u, mldsa65_pub_b64u, privacy_pass_pub_b64u, expires_at)
+    INCLUDE (key_id, attestation_kind, suite_id, ed25519_pub_b64u, expires_at)
     WHERE status = 'active';
 
 CREATE INDEX IF NOT EXISTS idx_client_device_keys_principal
