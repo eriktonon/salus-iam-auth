@@ -116,7 +116,7 @@ On the local HTTP template use `http://127.0.0.1:8460`. With TLS on, use `https:
 3. Recreate `iam-server` and `iam-worker`: `docker compose up -d --force-recreate --no-deps iam-server iam-worker`.
 4. Confirm `/ready` with `vault_ok: true`.
 
-A certificate with less than 7 days of validity blocks preflight when TLS is on. File procedure: [tls-pqc-preflight-e-probes](tls-pqc-preflight-e-probes.md).
+A certificate with less than 7 days of validity blocks preflight when TLS is on. File procedure: [PQC TLS, preflight and probes](tls-pqc-preflight-e-probes.md).
 
 ## What this release does not rotate
 

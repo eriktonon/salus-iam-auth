@@ -9,9 +9,9 @@ version: "1.1.0"
 
 # Docker Compose installation and environment variables
 
-This guide starts the enterprise stack in [docker-compose.yml](../../../docker-compose.yml) (for `< 60 s` standalone evaluation without an external Vault using `IAM_VAULT_MODE=local_sealed_file`, see [quickstart-60s-salus-cli-e-hosted-login](quickstart-60s-salus-cli-e-hosted-login.md)). The local template uses HTTP on `:8460` because `.env.example` sets `IAM_TLS_ENABLED=false`. Kubernetes manifests and systemd units are not in this repository. See [roadmap](roadmap-limites-e-features.md).
+This guide starts the enterprise stack in [docker-compose.yml](../../../docker-compose.yml) (for `< 60 s` standalone evaluation without an external Vault using `IAM_VAULT_MODE=local_sealed_file`, see [60-Second Quickstart with salus-cli, Local Sealed Vault and Hosted Login](quickstart-60s-salus-cli-e-hosted-login.md)). The local template uses HTTP on `:8460` because `.env.example` sets `IAM_TLS_ENABLED=false`. Kubernetes manifests and systemd units are not in this repository. See [roadmap](roadmap-limites-e-features.md).
 
-Prerequisites and bootstrap also live in [README.md](../../../README.md). Day-2: [docs/runbook-sre.md](../runbook-sre.md). Container hardening: [hardening-container-preflight-e-dockerfile](hardening-container-preflight-e-dockerfile.md).
+Prerequisites and bootstrap also live in [README.md](../../../README.md). Day-2: [docs/runbook-sre.md](../runbook-sre.md). Container hardening: [Container hardening, preflight and Dockerfile](hardening-container-preflight-e-dockerfile.md).
 
 ## Prerequisites
 
@@ -101,7 +101,7 @@ docker compose up -d --build
 docker compose ps
 ```
 
-Block codes: `71` RAM, `72` port, `73` leftover `CHANGE_ME_*`, `74` invalid TLS with `IAM_TLS_ENABLED=true`. Detail: [tls-pqc-preflight-e-probes](tls-pqc-preflight-e-probes.md).
+Block codes: `71` RAM, `72` port, `73` leftover `CHANGE_ME_*`, `74` invalid TLS with `IAM_TLS_ENABLED=true`. Detail: [PQC TLS, preflight and probes](tls-pqc-preflight-e-probes.md).
 
 The database healthcheck requires 7 schemas. The server healthcheck requires `"pqc_kat_verified": true` and `"status": "ok"`.
 
@@ -141,7 +141,7 @@ curl -fsS http://127.0.0.1:8460/t/acme-root/.well-known/jwks.json | jq .
 curl -fsS http://127.0.0.1:8460/t/acme-root/.well-known/pqc-jwks.json | jq .
 ```
 
-Login requires BotDefense. Flow: [login-phantom-argon2-e-sessoes](../03-autenticacao-oauth-e-diretorio/login-phantom-argon2-e-sessoes.md).
+Login requires BotDefense. Flow: [Phantom login, Argon2id and sessions](../03-autenticacao-oauth-e-diretorio/login-phantom-argon2-e-sessoes.md).
 
 | HTTP | Code | Cause |
 | :--- | :--- | :--- |
@@ -157,4 +157,4 @@ DATABASE_URL="postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@127.0.0.1:8469/
   ./scripts/db-backup.sh --tag initial-bootstrap
 ```
 
-Restore: [backup-restore-upgrade-e-rotacao](backup-restore-upgrade-e-rotacao.md).
+Restore: [Backup, restore, upgrade and rotation](backup-restore-upgrade-e-rotacao.md).

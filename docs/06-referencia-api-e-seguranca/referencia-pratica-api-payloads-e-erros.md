@@ -18,7 +18,7 @@ Este guia reúne exemplos prontos de `curl`, payloads JSON de entrada e saída, 
 
 ---
 
-## 1. Cola Rápida de Autenticação (Cheat-Sheet)
+## 1. Cola Rápida de Autenticação
 
 Cada grupo de rotas aceita um mecanismo específico de credencial:
 
@@ -160,7 +160,7 @@ curl -fsS -c /tmp/orders.jar -X POST "${SALUS_URL}/t/orders/authn/login" \
     "totp_code": null
   }' | jq .
 
-# Inspecionar sessao atual e encerrar sessao (204 No Content)
+# Inspecionar sessão atual e encerrar sessão (204 No Content)
 curl -fsS -b /tmp/orders.jar "${SALUS_URL}/t/orders/authn/me" | jq .
 curl -fsS -b /tmp/orders.jar -X POST "${SALUS_URL}/t/orders/authn/logout" -i
 ```
@@ -310,7 +310,7 @@ Use sempre um dos dois perfis Auth 2027 homologados abaixo de `8.192 B`:
 Teste ambos via `salus-cli`:
 
 ```bash
-# 1. Obter token sender-constrained + validar orcamento < 8.192 B automaticamente
+# 1. Obter token sender-constrained + validar orçamento < 8.192 B automaticamente
 EXCHANGE="$(salus token exchange \
   --issuer "${SALUS_URL}/t/orders" \
   --client-id "${S2S_CLIENT_ID}" \
@@ -321,7 +321,7 @@ EXCHANGE="$(salus token exchange \
 
 AT_JWT="$(printf '%s' "${EXCHANGE}" | jq -r '.token.access_token')"
 
-# 2. Gerar prova DPoP single-use vinculada ao metodo, URL e hash SHA-256 (ath) do token
+# 2. Gerar prova DPoP single-use vinculada ao método, URL e hash SHA-256 (ath) do token
 DPOP_PROOF="$(salus dpop proof \
   --htm GET \
   --htu "${SALUS_URL}/t/orders/oauth2/userinfo" \
@@ -339,14 +339,14 @@ curl -fsS "${SALUS_URL}/t/orders/oauth2/userinfo" \
 ## 6. Autorização Google Zanzibar (`schema`, `tuples:write`, `check`, `batch-check`, `list-objects`)
 
 ```bash
-# 1. Publicar schema DSL aciclico (ciclo retorna 422 AUTHZ_SCHEMA_CYCLE)
+# 1. Publicar schema DSL acíclico (ciclo retorna 422 AUTHZ_SCHEMA_CYCLE)
 curl -fsS -b /tmp/root.jar -X PUT "${SALUS_URL}/api/v1/tenants/${TENANT_ID}/authz/schema" \
   -H "Content-Type: application/json" \
   -d '{
     "schema_dsl": "definition user {}\ndefinition group {\n  relation member: user\n}\ndefinition order {\n  relation owner: user\n  relation auditor: group#member\n  permission view = owner + auditor\n  permission approve = owner\n}"
   }' | jq .
 
-# 2. Gravar tuplas atomicamente e capturar o Zookie monotonico
+# 2. Gravar tuplas atomicamente e capturar o Zookie monotônico
 ZOOKIE="$(curl -fsS -b /tmp/root.jar -X POST "${SALUS_URL}/api/v1/tenants/${TENANT_ID}/authz/tuples:write" \
   -H "Content-Type: application/json" \
   -d '{
@@ -357,7 +357,7 @@ ZOOKIE="$(curl -fsS -b /tmp/root.jar -X POST "${SALUS_URL}/api/v1/tenants/${TENA
     "deletes": []
   }' | jq -r '.zookie')"
 
-# 3. Check unitario com consistencia causal at_least_as_fresh (p95 < 2 ms)
+# 3. Check unitário com consistência causal at_least_as_fresh (p95 < 2 ms)
 curl -fsS -b /tmp/root.jar -X POST "${SALUS_URL}/api/v1/tenants/${TENANT_ID}/authz/check" \
   -H "Content-Type: application/json" \
   -H "X-Authz-Zookie: ${ZOOKIE}" \
@@ -368,7 +368,7 @@ curl -fsS -b /tmp/root.jar -X POST "${SALUS_URL}/api/v1/tenants/${TENANT_ID}/aut
     \"consistency\": {\"mode\": \"at_least_as_fresh\", \"zookie\": \"${ZOOKIE}\"}
   }" | jq .
 
-# 4. Batch-Check (ate 64 verificacoes em uma unica chamada)
+# 4. Batch-Check (até 64 verificações em uma única chamada)
 curl -fsS -b /tmp/root.jar -X POST "${SALUS_URL}/api/v1/tenants/${TENANT_ID}/authz/batch-check" \
   -H "Content-Type: application/json" \
   -d "{
@@ -395,7 +395,7 @@ curl -fsS -b /tmp/root.jar -X POST "${SALUS_URL}/api/v1/tenants/${TENANT_ID}/aut
 ## 7. Diretório Admin e Offboarding Atômico SCIM 2.0
 
 ```bash
-# 1. Criar usuario no diretorio do tenant com papel e permissoes
+# 1. Criar usuário no diretório do tenant com papel e permissões
 curl -fsS -b /tmp/root.jar -X POST "${SALUS_URL}/api/v1/tenants/${TENANT_ID}/users" \
   -H "Content-Type: application/json" \
   -d '{
@@ -406,7 +406,7 @@ curl -fsS -b /tmp/root.jar -X POST "${SALUS_URL}/api/v1/tenants/${TENANT_ID}/use
     "permissions": ["orders:read"]
   }' | jq .
 
-# 2. Emitir token SCIM 2.0 e executar offboarding atomico (active=false revoga sessoes, refresh e JTIs)
+# 2. Emitir token SCIM 2.0 e executar offboarding atômico (active=false revoga sessões, refresh e JTIs)
 SCIM_TOK="$(curl -fsS -b /tmp/root.jar -X POST "${SALUS_URL}/api/v1/tenants/${TENANT_ID}/scim/tokens" \
   -H "Content-Type: application/json" \
   -d '{"name": "hr-idp-scim", "scopes": ["scim:users:read", "scim:users:write", "scim:groups:write"]}' \
@@ -424,7 +424,7 @@ SCIM_USER="$(curl -fsS -X POST "${SALUS_URL}/t/orders/scim/v2/Users" \
   }')"
 SCIM_UID="$(printf '%s' "${SCIM_USER}" | jq -r '.id')"
 
-# Offboarding atomico: bloqueia o principal e invalida todas as sessoes e tokens ativos na mesma TX ACID
+# Offboarding atômico: bloqueia o principal e invalida todas as sessões e tokens ativos na mesma TX ACID
 curl -fsS -X PATCH "${SALUS_URL}/t/orders/scim/v2/Users/${SCIM_UID}" \
   -H "Authorization: Bearer ${SCIM_TOK}" \
   -H "Content-Type: application/scim+json" \
@@ -443,7 +443,7 @@ curl -fsS "${SALUS_URL}/health" | jq .
 curl -fsS "${SALUS_URL}/ready" | jq .
 curl -fsS -b /tmp/root.jar "${SALUS_URL}/api/v1/pqc/posture" | jq .
 curl -fsS -b /tmp/root.jar "${SALUS_URL}/api/v1/pqc/cbom" | jq '{bomFormat, specVersion, metadata}'
-# Ancoras WORM exigem Bearer PQC (RFC 10073 / AKP / Hibrido) com escopo iam:admin ou iam:audit:read
+# Âncoras WORM exigem Bearer PQC (RFC 10073 / AKP / Híbrido) com escopo iam:admin ou iam:audit:read
 curl -fsS -H "Authorization: Bearer ${PQC_ADMIN_TOKEN}" "${SALUS_URL}/api/v1/tenants/${TENANT_ID}/audit/anchors?page=1&limit=10" | jq .
 ```
 

@@ -11,7 +11,7 @@ version: "1.1.0"
 
 Security events enter `audit.events` with a `SHA3-256` chain. PostgreSQL triggers block `UPDATE`, `DELETE` and `TRUNCATE`. `iam-worker` seals Merkle batches with `Ed25519+ML-DSA-65` and `SLH-DSA-SHAKE-128f` (`17088` signature bytes). Test `worker_tick_drains_outbox_and_seals_slh_dsa_worm_anchors` covers the worker tick.
 
-Read and forensic verification: [verificacao-forense-ancoras-worm](verificacao-forense-ancoras-worm.md). Long queries: [docs/runbook-sre.md](../runbook-sre.md), section 7. Model: [modelo-postgresql-7-schemas](../02-operacao-e-deploy/modelo-postgresql-7-schemas.md).
+Read and forensic verification: [Forensic verification of WORM anchors](verificacao-forense-ancoras-worm.md). Long queries: [docs/runbook-sre.md](../runbook-sre.md), section 7. Model: [PostgreSQL model: 7 schemas and 27 tables](../02-operacao-e-deploy/modelo-postgresql-7-schemas.md).
 
 ## What persists today
 
@@ -66,4 +66,4 @@ ROLLBACK;
 
 `V8` roles: server and worker get `SELECT, INSERT` on `audit.events`. Only the worker gets `INSERT` on `audit.worm_anchors`. Nobody gets `UPDATE`/`DELETE` on those tables.
 
-Database backup includes schema `audit` and `scripts/db-restore.sh` asserts all 4 active WORM triggers post-restore. See [backup-restore-upgrade-e-rotacao](../02-operacao-e-deploy/backup-restore-upgrade-e-rotacao.md).
+Database backup includes schema `audit` and `scripts/db-restore.sh` asserts all 4 active WORM triggers post-restore. See [Backup, restore, upgrade and rotation](../02-operacao-e-deploy/backup-restore-upgrade-e-rotacao.md).

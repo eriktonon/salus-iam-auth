@@ -9,7 +9,7 @@ version: "1.1.0"
 
 # Receitas SDK: BFF, OIDC, S2S e BotDefense
 
-Para código pronto copy-paste em **Node.js, Python, Go e Rust**, comece por **[plugar-salus-em-5-minutos-nodejs-python-go-rust](plugar-salus-em-5-minutos-nodejs-python-go-rust.md)**. Para payloads `curl` e erros: **[referencia-pratica-api-payloads-e-erros](../06-referencia-api-e-seguranca/referencia-pratica-api-payloads-e-erros.md)** e o portal `GET /docs`.
+Para código pronto para copiar e rodar em **Node.js, Python, Go e Rust**, comece por **[Plugar o Salus em 5 Minutos: Node.js, Python, Go e Rust](plugar-salus-em-5-minutos-nodejs-python-go-rust.md)**. Para payloads `curl` e erros: **[Referência Prática da API: Payloads, Fluxos e Diagnóstico de Erros](../06-referencia-api-e-seguranca/referencia-pratica-api-payloads-e-erros.md)** e o portal `GET /docs`.
 
 O guia [docs/sdk-integration-guide.md](../sdk-integration-guide.md) detalha quatro receitas arquiteturais. Esta página é o índice operacional.
 

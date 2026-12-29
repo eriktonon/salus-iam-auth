@@ -68,4 +68,4 @@ An unreachable vault fails `/ready` even when `/health` is ok.
 
 ## What the TLS KAT does not mean
 
-The TLS KAT flag means the `aws-lc-rs` provider passed the self-test. With `IAM_TLS_ENABLED=false` the `:8460` socket stays HTTP. See [tls-pqc-preflight-e-probes](../02-operacao-e-deploy/tls-pqc-preflight-e-probes.md).
+The TLS KAT flag means the `aws-lc-rs` provider passed the self-test. With `IAM_TLS_ENABLED=false` the `:8460` socket stays HTTP. See [PQC TLS, preflight and probes](../02-operacao-e-deploy/tls-pqc-preflight-e-probes.md).

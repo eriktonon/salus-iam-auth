@@ -171,9 +171,9 @@ Specific rules of the `keycloak_oidc` adapter:
 
 ### 6.1 Acceptance criteria (sample)
 
-- **Given** a Google IdP with `hd=empresa.example`, **when** a `@gmail.com` user completes login on Google, **then** Salus responds `403 HD_MISMATCH` and no principal is created.
+- **Given** a Google IdP with `hd=corp.example`, **when** a `@gmail.com` user completes login on Google, **then** Salus responds `403 HD_MISMATCH` and no principal is created.
 - **Given** a `state` that has already been consumed, **when** the callback is repeated, **then** `400 STATE_REPLAYED` and an event recorded in WORM audit.
-- **Given** a local principal `x@empresa.example` without a binding, **when** federated login returns the same email, **then** `409 AUTO_MERGE_FORBIDDEN`, and after explicit linking in the authenticated session the subsequent login works.
+- **Given** a local principal `x@corp.example` without a binding, **when** federated login returns the same email, **then** `409 AUTO_MERGE_FORBIDDEN`, and after explicit linking in the authenticated session the subsequent login works.
 - **Given** a GitHub user outside `allowed_github_orgs`, **then** `403 ORG_NOT_ALLOWED`.
 - **Given** `IAM_ENV=production` with a simulated verifier, **then** `iam-server` aborts on startup (fail-closed).
 - **Given** Salus served without TLS (`IAM_TLS_ENABLED=false` without a trusted HTTPS proxy) with a federated IdP active in production, **then** boot fails with `FEDERATION_REQUIRES_TLS`.
@@ -183,6 +183,6 @@ Specific rules of the `keycloak_oidc` adapter:
 ## 7. Pre-Deploy Configuration Checklist (Phase 2)
 
 1. **HTTPS Domain and Certificate:** define an FQDN with a valid TLD (required by Google OAuth, which refuses raw IPs) and an X.509 issuance strategy (Let's Encrypt DNS-01 or internal corporate CA).
-2. **GitHub fence:** define whether authorization will use organization (`allowed_github_orgs`, e.g. `<sua-org-github>`), user ID allowlist (`allowed_github_user_ids`, e.g. `<seu-usuario-github>`) or both.
+2. **GitHub fence:** define whether authorization will use organization (`allowed_github_orgs`, e.g. `<your-github-org>`), user ID allowlist (`allowed_github_user_ids`, e.g. `<your-github-username>`) or both.
 3. **Google fence:** define use of Google Workspace (`hd`) or an explicit allowlist of verified emails (`allowed_emails`).
 4. **JIT policy:** define automatic provisioning on first federated login (with a restricted initial role) vs. access exclusive to previously provisioned/linked accounts.

@@ -73,7 +73,7 @@ ORDER BY occurred_at DESC
 LIMIT 20;
 ```
 
-If the event exists and the IP differs, run SCIM offboarding: [scim-provisioning-e-offboarding](../03-autenticacao-oauth-e-diretorio/scim-provisioning-e-offboarding.md).
+If the event exists and the IP differs, run SCIM offboarding: [SCIM 2.0: provisioning and offboarding](../03-autenticacao-oauth-e-diretorio/scim-provisioning-e-offboarding.md).
 
 ### TLS certificate
 
@@ -122,7 +122,7 @@ GROUP BY event_type, failure_reason;
 
 ### WORM anchor stalled
 
-Check `iam_worm_anchors_sealed_total` and whether the worker is alive. The source of truth for anchors is `audit.worm_anchors`, not S3. See [worm-hash-chain-e-slh-dsa](../04-criptografia-pos-quantica/worm-hash-chain-e-slh-dsa.md).
+Check `iam_worm_anchors_sealed_total` and whether the worker is alive. The source of truth for anchors is `audit.worm_anchors`, not S3. See [WORM, hash chain and SLH-DSA](../04-criptografia-pos-quantica/worm-hash-chain-e-slh-dsa.md).
 
 ### Zanzibar latency
 

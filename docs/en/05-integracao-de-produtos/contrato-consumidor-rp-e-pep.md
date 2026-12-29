@@ -9,7 +9,7 @@ version: "1.1.0"
 
 # RP and PEP consumer contract
 
-This guide summarizes the integration contract. The short canonical text is [docs/contracts/salus-consumer-contract.md](../contracts/salus-consumer-contract.md). Practical payloads, `curl` snippets, and error fixes live in [referencia-pratica-api-payloads-e-erros](../06-referencia-api-e-seguranca/referencia-pratica-api-payloads-e-erros.md), the built-in interactive portal `GET /docs` (`http://127.0.0.1:8460/docs`), and [docs/contracts/openapi-v1.yaml](../../contracts/openapi-v1.yaml). Copy-paste Node.js, Python, Go, and Rust recipes: [plugar-salus-em-5-minutos-nodejs-python-go-rust](plugar-salus-em-5-minutos-nodejs-python-go-rust.md).
+This guide summarizes the integration contract. The short canonical text is [docs/contracts/salus-consumer-contract.md](../contracts/salus-consumer-contract.md). Practical payloads, `curl` snippets, and error fixes live in [Practical API Reference: Payloads, Workflows, and Error Troubleshooting](../06-referencia-api-e-seguranca/referencia-pratica-api-payloads-e-erros.md), the built-in interactive portal `GET /docs` (`http://127.0.0.1:8460/docs`), and [docs/contracts/openapi-v1.yaml](../../contracts/openapi-v1.yaml). Copy-paste Node.js, Python, Go, and Rust recipes: [Plug Salus in 5 Minutes: Node.js, Python, Go, and Rust](plugar-salus-em-5-minutos-nodejs-python-go-rust.md).
 
 Salus is IdP and PDP. The consumer product is RP and PEP.
 
@@ -69,7 +69,7 @@ curl -fsS -X POST "${SALUS}/api/v1/tenants/${TENANT_ID}/authz/check" \
 - gRPC `:8461` `sovereign.iam.authz.v1.AuthzService/Check`
 - Header `X-Authz-Zookie` (monotonic decimal `u64`)
 
-Local resource invariants (RLS, domain policy) stay in the product PEP. Schema and tuple procedure: [zanzibar-schema-tuples-check-e-zookie](zanzibar-schema-tuples-check-e-zookie.md).
+Local resource invariants (RLS, domain policy) stay in the product PEP. Schema and tuple procedure: [Zanzibar: schema, tuples, Check and Zookie](zanzibar-schema-tuples-check-e-zookie.md).
 
 ## BotDefense
 
@@ -96,4 +96,4 @@ Public login and registration require `X-Bot-Attestation` after `/api/v1/defense
 | `409` | `NONCE_REPLAY_DETECTED` | Request a new challenge |
 | `429` | `RATE_LIMITED` | Honor `Retry-After` |
 
-Next: [oidc-relying-parties-gitlab-grafana-k8s](oidc-relying-parties-gitlab-grafana-k8s.md) or [s2s-iam-pqc-sdk-rfc8693-e-zanzibar](s2s-iam-pqc-sdk-rfc8693-e-zanzibar.md).
+Next: [OIDC Relying Parties: GitLab, Grafana and Kubernetes](oidc-relying-parties-gitlab-grafana-k8s.md) or [S2S with iam-pqc-sdk, RFC 8693, Post-Quantum DPoP, and Zanzibar](s2s-iam-pqc-sdk-rfc8693-e-zanzibar.md).

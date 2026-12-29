@@ -108,4 +108,4 @@ WHERE tenant_id = '<tenant-uuid>';
 | `422` | `AUTO_MERGE_FORBIDDEN` | `auto_merge_by_email: true` |
 | `422` | `UNPROCESSABLE` | Unknown `provider_kind` |
 
-SCIM for the same IdP: [scim-provisioning-e-offboarding](scim-provisioning-e-offboarding.md).
+SCIM for the same IdP: [SCIM 2.0: provisioning and offboarding](scim-provisioning-e-offboarding.md).

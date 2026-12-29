@@ -9,7 +9,7 @@ version: "1.1.0"
 
 # SDK recipes: BFF, OIDC, S2S and BotDefense
 
-For runnable copy-paste code in **Node.js, Python, Go, and Rust**, start with **[plugar-salus-em-5-minutos-nodejs-python-go-rust](plugar-salus-em-5-minutos-nodejs-python-go-rust.md)**. For concrete `curl` payloads and error fixes, see **[referencia-pratica-api-payloads-e-erros](../06-referencia-api-e-seguranca/referencia-pratica-api-payloads-e-erros.md)** and the live `GET /docs` portal.
+For runnable copy-paste code in **Node.js, Python, Go, and Rust**, start with **[Plug Salus in 5 Minutes: Node.js, Python, Go, and Rust](plugar-salus-em-5-minutos-nodejs-python-go-rust.md)**. For concrete `curl` payloads and error fixes, see **[Practical API Reference: Payloads, Workflows, and Error Troubleshooting](../06-referencia-api-e-seguranca/referencia-pratica-api-payloads-e-erros.md)** and the live `GET /docs` portal.
 
 The full guide [docs/sdk-integration-guide.md](../sdk-integration-guide.md) details four integration recipes. This page is the operational index.
 
@@ -17,10 +17,10 @@ Common prerequisite: `salus bootstrap apply` (or tenant created and app register
 
 | Profile | Credential | Recipe in the SDK guide | Guide in this tree |
 | :--- | :--- | :--- | :--- |
-| Web SPA / Hosted Login / BFF | Phantom (`SameSite=Lax`) + Hosted Login + PAR/PKCE | Recipe 1 | [plugar-salus-em-5-minutos-nodejs-python-go-rust](plugar-salus-em-5-minutos-nodejs-python-go-rust.md) |
-| GitLab, Grafana, K8s | 3-part `Ed25519`/`EdDSA` JWT + `/oauth2/userinfo` | Recipe 2 | [oidc-relying-parties-gitlab-grafana-k8s](oidc-relying-parties-gitlab-grafana-k8s.md) |
-| Microservice / agent (Auth 2027) | 3-part **RFC 10073** / **`AKP`** JWS + **`< 8 KB` `DPoP`** | Recipe 3 | [s2s-iam-pqc-sdk-rfc8693-e-zanzibar](s2s-iam-pqc-sdk-rfc8693-e-zanzibar.md) |
-| Headless public login / register | `X-Bot-Attestation` | Recipe 4 | [botdefense-tiers-e-attestacao](../06-referencia-api-e-seguranca/botdefense-tiers-e-attestacao.md) |
+| Web SPA / Hosted Login / BFF | Phantom (`SameSite=Lax`) + Hosted Login + PAR/PKCE | Recipe 1 | [Plug Salus in 5 Minutes: Node.js, Python, Go, and Rust](plugar-salus-em-5-minutos-nodejs-python-go-rust.md) |
+| GitLab, Grafana, K8s | 3-part `Ed25519`/`EdDSA` JWT + `/oauth2/userinfo` | Recipe 2 | [OIDC Relying Parties: GitLab, Grafana and Kubernetes](oidc-relying-parties-gitlab-grafana-k8s.md) |
+| Microservice / agent (Auth 2027) | 3-part **RFC 10073** / **`AKP`** JWS + **`< 8 KB` `DPoP`** | Recipe 3 | [S2S with iam-pqc-sdk, RFC 8693, Post-Quantum DPoP, and Zanzibar](s2s-iam-pqc-sdk-rfc8693-e-zanzibar.md) |
+| Headless public login / register | `X-Bot-Attestation` | Recipe 4 | [BotDefense: tiers and attestation](../06-referencia-api-e-seguranca/botdefense-tiers-e-attestacao.md) |
 
 ## Recipe 1. Web SPA, Hosted Login, and BFF with PKCE S256
 
@@ -65,4 +65,4 @@ Detail: Recipe 4 of the SDK guide.
 | `409` | `NONCE_REPLAY_DETECTED` | 4 |
 | `429` | `RATE_LIMITED` | 1, 4 |
 
-RP/PEP contract: [contrato-consumidor-rp-e-pep](contrato-consumidor-rp-e-pep.md).
+RP/PEP contract: [RP and PEP consumer contract](contrato-consumidor-rp-e-pep.md).

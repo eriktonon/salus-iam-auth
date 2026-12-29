@@ -81,7 +81,7 @@ The auditor gets `SELECT` on `audit.events`, `audit.worm_anchors` and `tenants.s
 
 Compose sets `statement_timeout=5000ms`, `idle_in_transaction_session_timeout=3000ms`, `lock_timeout=1500ms`, `password_encryption=scram-sha-256`.
 
-`IAM_SERVER_DB_MAX_CONNS`, `IAM_WORKER_DB_MAX_CONNS`, `IAM_DB_ACQUIRE_TIMEOUT_MS`, and `IAM_DB_IDLE_TIMEOUT_SECS` are read by `config.rs` in both binaries (defaulting to `20` and `8`). See [instalacao-docker-compose-e-variaveis](instalacao-docker-compose-e-variaveis.md).
+`IAM_SERVER_DB_MAX_CONNS`, `IAM_WORKER_DB_MAX_CONNS`, `IAM_DB_ACQUIRE_TIMEOUT_MS`, and `IAM_DB_IDLE_TIMEOUT_SECS` are read by `config.rs` in both binaries (defaulting to `20` and `8`). See [Docker Compose installation and environment variables](instalacao-docker-compose-e-variaveis.md).
 
 ## Operational queries
 
@@ -121,4 +121,4 @@ ROLLBACK;
 
 ## Backup and Restore
 
-`scripts/db-backup.sh` dumps the 7 schemas and `scripts/db-restore.sh` runs fail-closed restore asserting all 7 schemas and 4 active WORM triggers. See [backup-restore-upgrade-e-rotacao](backup-restore-upgrade-e-rotacao.md).
+`scripts/db-backup.sh` dumps the 7 schemas and `scripts/db-restore.sh` runs fail-closed restore asserting all 7 schemas and 4 active WORM triggers. See [Backup, restore, upgrade and rotation](backup-restore-upgrade-e-rotacao.md).

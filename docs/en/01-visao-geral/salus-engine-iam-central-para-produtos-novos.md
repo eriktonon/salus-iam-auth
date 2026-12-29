@@ -11,7 +11,7 @@ version: "1.1.0"
 
 A new product treats Salus as IdP and PDP. The product joins as Relying Party and Policy Enforcement Point. Password hashing, Hosted Login UI (`/t/{slug}/login` and `/t/{slug}/consent`), identity session, token minting, and Zanzibar decisions stay in Salus. The product keeps its own BFF session and enforces local resource invariants.
 
-For runnable code in **Node.js, Python, Go, and Rust**, start with **[plugar-salus-em-5-minutos-nodejs-python-go-rust](../05-integracao-de-produtos/plugar-salus-em-5-minutos-nodejs-python-go-rust.md)**. The short contract is [docs/contracts/salus-consumer-contract.md](../contracts/salus-consumer-contract.md) and the built-in interactive portal responds at `GET /docs` (`http://127.0.0.1:8460/docs`).
+For runnable code in **Node.js, Python, Go, and Rust**, start with **[Plug Salus in 5 Minutes: Node.js, Python, Go, and Rust](../05-integracao-de-produtos/plugar-salus-em-5-minutos-nodejs-python-go-rust.md)**. The short contract is [docs/contracts/salus-consumer-contract.md](../contracts/salus-consumer-contract.md) and the built-in interactive portal responds at `GET /docs` (`http://127.0.0.1:8460/docs`).
 
 ## Minimum contract
 
@@ -84,7 +84,7 @@ curl -fsS -X POST "http://127.0.0.1:8460/api/v1/tenants/${TENANT_ID}/apps" \
 | Classic OIDC RP / APIs | 3-part `Ed25519`/`EdDSA` JWS (`at+jwt`) | `GET /t/{slug}/.well-known/jwks.json` |
 | S2S, runner, agent (Auth 2027) | 3-part **RFC 10073** / **`AKP`** JWS + **`< 8 KB` `DPoP`** (plus 4-part legacy) | `iam-pqc-sdk` / Go `circl` + `pqc-jwks.json` |
 
-Do not put a JWT in `localStorage`. Do not put an `ML-DSA-65` signature in a cookie. Detail: [split-token-phantom-eddsa-hibrido](../04-criptografia-pos-quantica/split-token-phantom-eddsa-hibrido.md).
+Do not put a JWT in `localStorage`. Do not put an `ML-DSA-65` signature in a cookie. Detail: [Split-Token: Phantom, EdDSA, RFC 10073 / AKP, and PQC DPoP](../04-criptografia-pos-quantica/split-token-phantom-eddsa-hibrido.md).
 
 ## 4. Verify offline or introspect
 
@@ -94,7 +94,7 @@ Expected issuer: `{IAM_ISSUER_BASE_URL}/t/{slug}`. Audience: the value registere
 
 ## 5. Zanzibar AuthZ and Zookie
 
-Publish an acyclic schema at `PUT /api/v1/tenants/{id}/authz/schema`. Write tuples at `POST .../authz/tuples:write` and keep the response `zookie`. Check: `POST .../authz/check` on `:8460` or `AuthzService/Check` on `:8461`. Send `X-Authz-Zookie` after a relation mutation. Procedure: [zanzibar-schema-tuples-check-e-zookie](../05-integracao-de-produtos/zanzibar-schema-tuples-check-e-zookie.md).
+Publish an acyclic schema at `PUT /api/v1/tenants/{id}/authz/schema`. Write tuples at `POST .../authz/tuples:write` and keep the response `zookie`. Check: `POST .../authz/check` on `:8460` or `AuthzService/Check` on `:8461`. Send `X-Authz-Zookie` after a relation mutation. Procedure: [Zanzibar: schema, tuples, Check and Zookie](../05-integracao-de-produtos/zanzibar-schema-tuples-check-e-zookie.md).
 
 ## 6. BotDefense on login
 
@@ -104,7 +104,7 @@ Before `POST /t/{slug}/authn/login` or `register`:
 2. `POST /api/v1/defense/verify`
 3. Send `X-Bot-Attestation` on the protected route
 
-The ticket is single-use. Replay returns `409 NONCE_REPLAY_DETECTED`. Missing ticket returns `403 BOT_ATTESTATION_REQUIRED`. Procedure: [botdefense-tiers-e-attestacao](../06-referencia-api-e-seguranca/botdefense-tiers-e-attestacao.md).
+The ticket is single-use. Replay returns `409 NONCE_REPLAY_DETECTED`. Missing ticket returns `403 BOT_ATTESTATION_REQUIRED`. Procedure: [BotDefense: tiers and attestation](../06-referencia-api-e-seguranca/botdefense-tiers-e-attestacao.md).
 
 ## 7. Consumer prohibitions
 
@@ -116,4 +116,4 @@ The ticket is single-use. Replay returns `409 NONCE_REPLAY_DETECTED`. Missing ti
 
 ## Next step
 
-Follow [contrato-consumidor-rp-e-pep](../05-integracao-de-produtos/contrato-consumidor-rp-e-pep.md). Local login: [login-phantom-argon2-e-sessoes](../03-autenticacao-oauth-e-diretorio/login-phantom-argon2-e-sessoes.md).
+Follow [RP and PEP consumer contract](../05-integracao-de-produtos/contrato-consumidor-rp-e-pep.md). Local login: [Phantom login, Argon2id and sessions](../03-autenticacao-oauth-e-diretorio/login-phantom-argon2-e-sessoes.md).

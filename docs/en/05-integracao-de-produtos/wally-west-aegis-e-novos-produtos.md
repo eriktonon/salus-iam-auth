@@ -9,7 +9,7 @@ version: "1.1.0"
 
 # Wally West, Aegis, Lastro and new products
 
-Wally West, Aegis, and Lastro (`backup-control`) consume Salus IAM Auth strictly as Relying Parties (RP) and Policy Enforcement Points (PEP). The product facade ADR lives in [docs/architecture/adr-salus-facade-aegis-rp.md](../../architecture/adr-salus-facade-aegis-rp.md) and the short contract in [docs/en/contracts/salus-consumer-contract.md](../contracts/salus-consumer-contract.md). New products follow the onboarding contract in [salus-engine-iam-central-para-produtos-novos](../01-visao-geral/salus-engine-iam-central-para-produtos-novos.md).
+Wally West, Aegis, and Lastro (`backup-control`) consume Salus IAM Auth strictly as Relying Parties (RP) and Policy Enforcement Points (PEP). The product facade ADR lives in [docs/en/architecture/adr-salus-facade-aegis-rp.md](../architecture/adr-salus-facade-aegis-rp.md) and the short contract in [docs/en/contracts/salus-consumer-contract.md](../contracts/salus-consumer-contract.md). New products follow the onboarding contract in [Salus as the central IAM engine for new products](../01-visao-geral/salus-engine-iam-central-para-produtos-novos.md).
 
 Salus embeds zero consumer domain logic. Each platform runs in its own isolated process and database, verifying tokens offline (in Rust via `iam-pqc-sdk` or in pure Go via `cloudflare/circl`).
 
@@ -27,7 +27,7 @@ Salus embeds zero consumer domain logic. Each platform runs in its own isolated 
 
 ## 1. Auth 2027 Reference Recipe: Lastro (Go `cloudflare/circl` API + Rust `ML-DSA-65` DPoP Agent)
 
-**Lastro (`backup-control`)** serves as the polyglot reference consumer for the Auth 2027 standard ([padrao-auth-2027-xwing-rfc10073-e-dpop](../04-criptografia-pos-quantica/padrao-auth-2027-xwing-rfc10073-e-dpop.md)), pairing Go 1.27 OIDC Hosted Login for human Four-Eyes approvals with post-quantum sender-constrained telemetry from the Rust `backup-agent` binary.
+**Lastro (`backup-control`)** serves as the polyglot reference consumer for the Auth 2027 standard ([Auth 2027 Standard: X-Wing, RFC 10073, RFC 9964 and Post-Quantum DPoP](../04-criptografia-pos-quantica/padrao-auth-2027-xwing-rfc10073-e-dpop.md)), pairing Go 1.27 OIDC Hosted Login for human Four-Eyes approvals with post-quantum sender-constrained telemetry from the Rust `backup-agent` binary.
 
 ### 1.1 Bootstrap the `lastro` realm via `salus-cli`
 
@@ -149,5 +149,5 @@ curl -fsS "${ISSUER}/.well-known/pqc-jwks.json" | jq '{composite: .keys[0].alg, 
 
 ## 4. Aegis and New Products
 
-- **Aegis:** verifies `SovereignHybridPQC` and `RFC 10073` / `AKP` tokens via `iam-pqc-sdk`. In `v1.1.0`, browser sign-in can delegate directly to the Hosted Login UI (`/t/{slug}/login` and `/t/{slug}/oauth2/authorize`) or continue operating through a same-origin BFF. Execution runners use `s2s_pqc_service` with RFC 8693 and DPoP ([s2s-iam-pqc-sdk-rfc8693-e-zanzibar](s2s-iam-pqc-sdk-rfc8693-e-zanzibar.md)).
+- **Aegis:** verifies `SovereignHybridPQC` and `RFC 10073` / `AKP` tokens via `iam-pqc-sdk`. In `v1.1.0`, browser sign-in can delegate directly to the Hosted Login UI (`/t/{slug}/login` and `/t/{slug}/oauth2/authorize`) or continue operating through a same-origin BFF. Execution runners use `s2s_pqc_service` with RFC 8693 and DPoP ([S2S with iam-pqc-sdk, RFC 8693, Post-Quantum DPoP, and Zanzibar](s2s-iam-pqc-sdk-rfc8693-e-zanzibar.md)).
 - **Checklist for a new product:** (1) bootstrap tenant and apps with `salus bootstrap apply`; (2) use Hosted Login + PKCE `S256` + `nonce` for humans and PQC DPoP for S2S/agents; (3) verify tokens fail-closed offline; (4) query Zanzibar with `X-Authz-Zookie` for relationship checks; (5) forbid parallel local passwords, JWTs in `localStorage`, and mutable-email auto-merge.

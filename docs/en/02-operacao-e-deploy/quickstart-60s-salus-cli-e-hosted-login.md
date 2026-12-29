@@ -11,7 +11,7 @@ version: "1.1.0"
 
 In `v1.1.0`, Salus IAM Auth boots locally in under 60 seconds without requiring an external HashiCorp Vault or OpenBao cluster on Day 0. `docker-compose.quickstart.yml` sets `IAM_VAULT_MODE=local_sealed_file` (`LocalSealedVaultAdapter`, `0700` directory with `0600` key envelopes sealed under `ENVELOPE_VERSION_V2` `MAL-BIND`), while the `salus` CLI (`bins/salus-cli`, also embedded at `/usr/local/bin/salus` inside the `iam-server` runtime image) handles CSPRNG `.env` generation, declarative tenant/app/user bootstrap, post-quantum DPoP proof generation, offline verification, and KAT latency benchmarks.
 
-For high-availability enterprise deployments backed by a dedicated HTTP KV v2 Vault (`IAM_VAULT_MODE=http_kv_v2`) and native TLS 1.3 `X25519MLKEM768`, see [instalacao-docker-compose-e-variaveis](instalacao-docker-compose-e-variaveis.md).
+For high-availability enterprise deployments backed by a dedicated HTTP KV v2 Vault (`IAM_VAULT_MODE=http_kv_v2`) and native TLS 1.3 `X25519MLKEM768`, see [Docker Compose installation and environment variables](instalacao-docker-compose-e-variaveis.md).
 
 ---
 
@@ -167,4 +167,4 @@ DATABASE_URL="postgresql://sovereign_iam:${POSTGRES_PASSWORD}@127.0.0.1:8469/sov
 ./scripts/db-restore.sh --verify-only --backup-dir ./backups
 ```
 
-For full transactional disaster-recovery procedures (`--confirm-destructive-restore`, V8 least-privilege role re-application, and 7-schema + 4-trigger WORM assertions), see [backup-restore-upgrade-e-rotacao](backup-restore-upgrade-e-rotacao.md) and the [roadmap](roadmap-limites-e-features.md).
+For full transactional disaster-recovery procedures (`--confirm-destructive-restore`, V8 least-privilege role re-application, and 7-schema + 4-trigger WORM assertions), see [Backup, restore, upgrade and rotation](backup-restore-upgrade-e-rotacao.md) and the [roadmap](roadmap-limites-e-features.md).

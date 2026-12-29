@@ -9,7 +9,7 @@ version: "1.1.0"
 
 # Admin user directory
 
-The tenant directory API lives at `/api/v1/tenants/{tenant_id}/users`. Operators create, list, update and remove principals without SCIM. Corporate IdP offboarding uses SCIM: [scim-provisioning-e-offboarding](scim-provisioning-e-offboarding.md).
+The tenant directory API lives at `/api/v1/tenants/{tenant_id}/users`. Operators create, list, update and remove principals without SCIM. Corporate IdP offboarding uses SCIM: [SCIM 2.0: provisioning and offboarding](scim-provisioning-e-offboarding.md).
 
 Accepted roles: `admin`, `operator`, `viewer`. Default permissions include `iam:admin` on admin and `wally:*` scopes used by Wally West. Code: `bins/iam-server/src/handlers/users_admin.rs` and `users_admin_roles.rs`.
 
@@ -106,4 +106,4 @@ WHERE tenant_id = '<tenant-uuid>' AND subject_id = '<principal-uuid>';
 | `409` | `CONFLICT` | Email already exists in the tenant |
 | `422` | `UNPROCESSABLE` | Authenticated admin self-downgrade or self-delete |
 
-Default roles are in the handler code. Product Zanzibar schema: [zanzibar-schema-tuples-check-e-zookie](../05-integracao-de-produtos/zanzibar-schema-tuples-check-e-zookie.md).
+Default roles are in the handler code. Product Zanzibar schema: [Zanzibar: schema, tuples, Check and Zookie](../05-integracao-de-produtos/zanzibar-schema-tuples-check-e-zookie.md).

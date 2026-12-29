@@ -193,7 +193,7 @@ Os dois arquivos gravados com permissão `0600` contêm tudo o que suas aplicaç
 
 ---
 
-## 3. Receitas Copy-Paste Prontas para Rodar (4 Stacks)
+## 3. Receitas Prontas para Copiar e Rodar (4 Stacks)
 
 ### 3.1. Node.js / TypeScript (Hono / Express / Next.js Route Handlers)
 

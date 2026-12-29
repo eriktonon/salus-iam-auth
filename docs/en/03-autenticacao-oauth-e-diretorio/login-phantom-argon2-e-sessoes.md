@@ -98,7 +98,7 @@ curl -fsS -X POST "http://127.0.0.1:8460/t/${TENANT_SLUG}/authn/register" \
 
 Success: `201`. Tenant with self-registration off: `403`.
 
-Admin creates a user without self-registration: [diretorio-usuarios-admin](diretorio-usuarios-admin.md).
+Admin creates a user without self-registration: [Admin user directory](diretorio-usuarios-admin.md).
 
 ## Check hash and session
 
@@ -128,4 +128,4 @@ The password is not stored in clear. The session stores `token_sha256`, not the 
 | `423` | `ACCOUNT_LOCKED` | Lockout after 5 failures |
 | `429` | `RATE_LIMITED` | Argon2id bulkhead or rate limit |
 
-Passkey: [passkeys-webauthn-fido2](passkeys-webauthn-fido2.md). Token modalities: [split-token-phantom-eddsa-hibrido](../04-criptografia-pos-quantica/split-token-phantom-eddsa-hibrido.md).
+Passkey: [WebAuthn FIDO2 Passkeys](passkeys-webauthn-fido2.md). Token modalities: [Split-Token: Phantom, EdDSA, RFC 10073 / AKP, and PQC DPoP](../04-criptografia-pos-quantica/split-token-phantom-eddsa-hibrido.md).

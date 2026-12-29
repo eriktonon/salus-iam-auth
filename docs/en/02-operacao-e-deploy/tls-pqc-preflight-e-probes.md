@@ -107,4 +107,4 @@ curl -fsS http://127.0.0.1:8462/ready | jq .
 | `200` | `/health` with KAT ok; `/ready` with KAT, Postgres and Vault ok |
 | `503` | KAT failed, or `/ready` with a dependency down |
 
-Metrics: [alertas-prometheus-e-playbooks](alertas-prometheus-e-playbooks.md). Route map: [contrato-http-grpc-probes-e-metricas](../06-referencia-api-e-seguranca/contrato-http-grpc-probes-e-metricas.md).
+Metrics: [Prometheus alerts and playbooks](alertas-prometheus-e-playbooks.md). Route map: [HTTP, gRPC, probes and metrics contract](../06-referencia-api-e-seguranca/contrato-http-grpc-probes-e-metricas.md).
