@@ -102,7 +102,7 @@ services:
       dockerfile: Dockerfile
       target: iam-server
       args:
-        VERSION: "${IAM_VERSION:-1.2.0}"
+        VERSION: "${IAM_VERSION:-1.2.1}"
         VCS_REF: "${IAM_VCS_REF:-quickstart}"
     image: "${IAM_SERVER_IMAGE:-salus-iam-auth/iam-server}:${IAM_IMAGE_TAG:-quickstart}"
     container_name: salus_quickstart_server
@@ -185,7 +185,7 @@ services:
       dockerfile: Dockerfile
       target: iam-worker
       args:
-        VERSION: "${IAM_VERSION:-1.2.0}"
+        VERSION: "${IAM_VERSION:-1.2.1}"
         VCS_REF: "${IAM_VCS_REF:-quickstart}"
     image: "${IAM_WORKER_IMAGE:-salus-iam-auth/iam-worker}:${IAM_IMAGE_TAG:-quickstart}"
     container_name: salus_quickstart_worker

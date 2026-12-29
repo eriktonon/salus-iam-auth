@@ -94,9 +94,9 @@ pub fn run_quickstart_init(env_out: &Path, force: bool) -> Result<(), CliError> 
          IAM_ENV=quickstart\n\
          IAM_LOG_LEVEL=info\n\
          IAM_LOG_FORMAT=json\n\
-         IAM_VERSION=1.2.0\n\
+         IAM_VERSION=1.2.1\n\
          IAM_VCS_REF=main\n\
-         IAM_IMAGE_TAG=1.2.0\n\
+         IAM_IMAGE_TAG=1.2.1\n\
          IAM_ISSUER_BASE_URL=http://127.0.0.1:8460\n\
          IAM_HTTPS_PORT=8460\n\
          IAM_GRPC_PORT=8461\n\

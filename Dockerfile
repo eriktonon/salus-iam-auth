@@ -116,12 +116,13 @@ WORKDIR /app
 # -----------------------------------------------------------------------------
 FROM runtime-base AS iam-worker
 
-ARG VERSION=1.0.0
+ARG VERSION=1.2.1
 ARG VCS_REF=dev
-ARG BUILD_DATE=2026-12-16
+ARG BUILD_DATE=2026-12-29
 
 LABEL org.opencontainers.image.title="Salus IAM Auth — iam-worker" \
       org.opencontainers.image.description="Async Transactional Outbox (SKIP LOCKED), SCIM retries, and FIPS 205 SLH-DSA WORM audit anchor daemon" \
+      org.opencontainers.image.source="https://github.com/eriktonon/salus-iam-auth" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${VCS_REF}" \
       org.opencontainers.image.created="${BUILD_DATE}" \
@@ -143,12 +144,13 @@ ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/iam-worker"]
 # -----------------------------------------------------------------------------
 FROM runtime-base AS salus-cli
 
-ARG VERSION=1.0.0
+ARG VERSION=1.2.1
 ARG VCS_REF=dev
-ARG BUILD_DATE=2026-12-26
+ARG BUILD_DATE=2026-12-29
 
 LABEL org.opencontainers.image.title="Salus IAM Auth — salus-cli" \
       org.opencontainers.image.description="Operational PQC CLI for < 60s quickstart, bootstrap, DPoP proofs, offline token verification, and NIST KAT benchmarks" \
+      org.opencontainers.image.source="https://github.com/eriktonon/salus-iam-auth" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${VCS_REF}" \
       org.opencontainers.image.created="${BUILD_DATE}" \
@@ -170,12 +172,13 @@ ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/salus"]
 # -----------------------------------------------------------------------------
 FROM runtime-base AS iam-server
 
-ARG VERSION=1.0.0
+ARG VERSION=1.2.1
 ARG VCS_REF=dev
-ARG BUILD_DATE=2026-12-16
+ARG BUILD_DATE=2026-12-29
 
 LABEL org.opencontainers.image.title="Salus IAM Auth — iam-server" \
       org.opencontainers.image.description="Multi-Tenant PQC Identity Provider (OIDC/OAuth 2.1/Passkeys/SCIM 2.0) & Zanzibar ReBAC+RBAC+ABAC Engine" \
+      org.opencontainers.image.source="https://github.com/eriktonon/salus-iam-auth" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${VCS_REF}" \
       org.opencontainers.image.created="${BUILD_DATE}" \

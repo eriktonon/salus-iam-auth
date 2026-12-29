@@ -4,7 +4,7 @@ slug: "wally-west-aegis-e-novos-produtos"
 sidebar_position: 5
 category: "integracao-de-produtos"
 order: 5
-version: "1.2.0"
+version: "1.2.1"
 ---
 
 # Wally West, Aegis, Lastro e produtos novos

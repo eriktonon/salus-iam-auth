@@ -4,6 +4,24 @@ Todas as mudanças notáveis do Salus IAM Auth entram neste arquivo.
 
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). O versionamento segue [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [1.2.1] - 2026-12-29
+
+### Added
+
+- **Bootstrap Declarativo 1-Comando para Wally West CI/CD (`salus-cli` & `examples/wally-west-bootstrap.json`):**
+  - `salus bootstrap apply` propaga `allowed_audiences` no registro de client apps, prioriza correspondência idempotente por `name` e emite automaticamente `<slug>-s2s.env` (`0600`) com `SALUS_S2S_*` e `WALLY_SALUS_*` ao lado de `<slug>-oidc.env` e `salus-agent-creds.json`.
+  - Novo manifesto oficial `examples/wally-west-bootstrap.json` (`wally-west-console` + `wally-west-s2s-pqc` com `allowed_audiences: ["wally-west-api", "sovereign-iam-api"]` e 3 perfis RBAC/SoD `admin`, `devops` e `approver`) e receitas passo a passo atualizadas em `docs/05-integracao-de-produtos/wally-west-aegis-e-novos-produtos.md` e `docs/en/05-integracao-de-produtos/wally-west-aegis-e-novos-produtos.md` (`v1.2.1`).
+- **Esteira Automatizada de Release OCI GHCR e Pacotes Linux x86_64 (`.github/workflows/release.yml`):**
+  - Novo workflow disparado por tags semver `v*`, verificando invariantes de versão (`Cargo.toml`, `Dockerfile`, `docs/manifest.json`, `docs/en/manifest.json`, `openapi-v1.yaml`), executando smoke-test real dos containers rootless (`verify_nist_kats()`, `/health`, `/docs` e `salus kat-bench`), publicando `ghcr.io/eriktonon/salus-iam-auth:<semver>` + `ghcr.io/eriktonon/salus-iam-worker:<semver>` (`:latest`) e anexando `salus-iam-auth-<semver>-linux-x86_64.tar.gz`, a CLI standalone `salus-<semver>` e `SHA256SUMS` na release.
+
+### Fixed
+
+- **Índice B-Tree de Chaves Pós-Quânticas de Dispositivo (`V10__fix_pqc_device_keys_btree_overflow.sql` + `V10__rollback.sql`):**
+  - Reconstrução idempotente de `defense.idx_client_device_keys_active_lookup` removendo `mldsa65_pub_b64u` (`1.952 B` brutos / `2.603 B` Base64URL) e `privacy_pass_pub_b64u` do payload `INCLUDE`, mantendo as tuplas do índice B-Tree `< 200 B` (abaixo do limite `BTMaxItemSize` de `2.704 B` do PostgreSQL 16).
+- **Ordenação Determinística de `initdb` no PostgreSQL 16 e Coerência Bilíngue (`32 + 32` guias):**
+  - Montagem numerada `01_V1__...` a `10_V10__...` em `/docker-entrypoint-initdb.d/` tanto em `docker-compose.yml` quanto em `docker-compose.quickstart.yml`, eliminando falha lexicográfica ASCII (`V10` antes de `V1`) em volumes novos do PostgreSQL 16.
+  - Saneamento completo de idioma nos `32` guias em inglês (`docs/en/`) e `32` guias em português (`docs/`), com zero vazamento de termos misturados ou IPs privados.
+
 ## [1.2.0] - 2026-12-27
 
 ### Added
@@ -11,18 +29,10 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). O v
 - **Ciclo de Vida Completo de Client Apps (`P0-1`, `bc-tenants` & `iam-server`):**
   - Novos endpoints administrativos autenticados em `/api/v1/tenants/{tenant_id}/apps/{client_id}` (`PATCH` para atualizar `status`, `allowed_scopes`, `allowed_audiences` e `access_token_ttl_seconds` `60..900`; `DELETE` para revogação lógica idempotente com limpeza do segredo) e `POST /api/v1/tenants/{tenant_id}/apps/{client_id}:rotate-secret` (rotação imediata de `client_secret` Argon2id com devolução única e invalidação instantânea do segredo anterior).
   - Validação estrita de `allowed_audiences` (RFC 3986 / identificadores sem wildcard, até 32 audiências), `access_token_ttl_seconds` (`60..900`) e bloqueio de grants privilegiados em clientes de plugins, com trilha de auditoria WORM (`CLIENT_APP_UPDATED`, `CLIENT_APP_SECRET_ROTATED`, `CLIENT_APP_REVOKED`) e contrato atualizado em `docs/contracts/openapi-v1.yaml`.
-  - Nova suíte de integração E2E real contra PostgreSQL 16 (`bins/iam-server/tests/pg16_client_lifecycle_test.rs`) validando todas as migrations `V1..V10`, `PATCH`, `:rotate-secret`, `DELETE`, `allowed_audiences` e trilha WORM.
+  - Nova suíte de integração E2E real contra PostgreSQL 16 (`bins/iam-server/tests/pg16_client_lifecycle_test.rs`) validando todas as migrations, `PATCH`, `:rotate-secret`, `DELETE`, `allowed_audiences` e trilha WORM.
 - **Enforcement de `allowed_audiences` em OAuth 2.1 S2S e RFC 8693 (`P0-2`, `bc-authn-oidc`):**
   - `grant_type=client_credentials` e `grant_type=urn:ietf:params:oauth:grant-type:token-exchange` validam a audiência solicitada contra a allowlist `allowed_audiences` do client app, rejeitando desvios com `400 invalid_target` (impedindo escalonamento lateral entre serviços ou plugins como `aud=wally-west-api`).
   - Retrocompatibilidade preservada para clientes legados com `allowed_audiences=[]` (emissão permitida com log de aviso estruturado para migração assistida).
-- **Bootstrap Declarativo 1-Comando para Wally West CI/CD (`salus-cli` & `examples/wally-west-bootstrap.json`):**
-  - `salus bootstrap apply` propaga `allowed_audiences` no registro de client apps, prioriza correspondência idempotente por `name` e emite automaticamente `<slug>-s2s.env` (`0600`) com `SALUS_S2S_*` e `WALLY_SALUS_*` ao lado de `<slug>-oidc.env` e `salus-agent-creds.json`.
-  - Novo manifesto oficial `examples/wally-west-bootstrap.json` (`wally-west-console` + `wally-west-s2s-pqc` com `allowed_audiences: ["wally-west-api", "sovereign-iam-api"]`) e guias bilíngues atualizados em `docs/05-integracao-de-produtos/wally-west-aegis-e-novos-produtos.md` e `docs/en/05-integracao-de-produtos/wally-west-aegis-e-novos-produtos.md` (`v1.2.0`).
-
-### Fixed
-
-- **Índice B-Tree de Chaves Pós-Quânticas de Dispositivo (`V10__fix_pqc_device_keys_btree_overflow.sql` + `V10__rollback.sql`):**
-  - Reconstrução idempotente de `defense.idx_client_device_keys_active_lookup` removendo `mldsa65_pub_b64u` (`1.952 B` brutos / `2.603 B` Base64URL) e `privacy_pass_pub_b64u` do payload `INCLUDE`, mantendo as tuplas do índice B-Tree `< 200 B` (abaixo do limite `BTMaxItemSize` de `2.704 B` do PostgreSQL 16).
 
 ## [1.1.1] - 2026-12-26
 
