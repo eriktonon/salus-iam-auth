@@ -1,0 +1,239 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v[0-9]*.[0-9]*.[0-9]*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing semver tag to build, publish to GHCR, and attach assets to (e.g. v1.2.1)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  packages: write
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  BUILDX_NO_DEFAULT_ATTESTATIONS: "1"
+
+jobs:
+  publish-release:
+    name: Build PQC OCI Images, Push GHCR & Upload Release Assets
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Validate tag and version invariants
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          TAG_NAME="${INPUT_TAG:-${GITHUB_REF_NAME}}"
+          case "${TAG_NAME}" in
+            v[0-9]*.[0-9]*.[0-9]*) ;;
+            *)
+              echo "::error::Tag '${TAG_NAME}' must follow semver vMAJOR.MINOR.PATCH" >&2
+              exit 1
+              ;;
+          esac
+
+          VERSION="${TAG_NAME#v}"
+          CARGO_VER="$(sed -n 's/^version = "\([^"]*\)".*/\1/p' Cargo.toml | head -n 1)"
+          DOCKER_VER="$(sed -n 's/^ARG VERSION=\(.*\)/\1/p' Dockerfile | head -n 1)"
+          MAN_PT_VER="$(jq -r '.version' docs/manifest.json)"
+          MAN_EN_VER="$(jq -r '.version' docs/en/manifest.json)"
+          OPENAPI_VER="$(sed -n 's/^[[:space:]]*version:[[:space:]]*\([0-9.]*\).*/\1/p' docs/contracts/openapi-v1.yaml | head -n 1)"
+
+          if [ "${VERSION}" != "${CARGO_VER}" ] || \
+             [ "${VERSION}" != "${DOCKER_VER}" ] || \
+             [ "${VERSION}" != "${MAN_PT_VER}" ] || \
+             [ "${VERSION}" != "${MAN_EN_VER}" ] || \
+             [ "${VERSION}" != "${OPENAPI_VER}" ]; then
+            echo "::error::Version mismatch: tag=${VERSION} Cargo.toml=${CARGO_VER} Dockerfile=${DOCKER_VER} docs/manifest.json=${MAN_PT_VER} docs/en/manifest.json=${MAN_EN_VER} openapi-v1.yaml=${OPENAPI_VER}" >&2
+            exit 1
+          fi
+
+          IS_PRERELEASE="false"
+          case "${VERSION}" in
+            *-*) IS_PRERELEASE="true" ;;
+          esac
+
+          OWNER_LC="$(printf '%s' "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
+          SERVER_REPO="ghcr.io/${OWNER_LC}/salus-iam-auth"
+          WORKER_REPO="ghcr.io/${OWNER_LC}/salus-iam-worker"
+          MINOR_SERIES="$(printf '%s' "${VERSION}" | cut -d. -f1-2)"
+
+          {
+            echo "TAG_NAME=${TAG_NAME}"
+            echo "VERSION=${VERSION}"
+            echo "IS_PRERELEASE=${IS_PRERELEASE}"
+            echo "SERVER_REPO=${SERVER_REPO}"
+            echo "WORKER_REPO=${WORKER_REPO}"
+            echo "MINOR_SERIES=${MINOR_SERIES}"
+          } >> "${GITHUB_ENV}"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build production multi-stage OCI images (iam-server & iam-worker)
+        run: |
+          set -euo pipefail
+          BUILD_DATE_UTC="$(date -u +%Y-%m-%d)"
+
+          SERVER_TAGS=(
+            -t "${SERVER_REPO}:${VERSION}"
+            -t "${SERVER_REPO}:v${VERSION}"
+          )
+          WORKER_TAGS=(
+            -t "${WORKER_REPO}:${VERSION}"
+            -t "${WORKER_REPO}:v${VERSION}"
+          )
+          if [ "${IS_PRERELEASE}" = "false" ]; then
+            SERVER_TAGS+=(
+              -t "${SERVER_REPO}:${MINOR_SERIES}"
+              -t "${SERVER_REPO}:latest"
+            )
+            WORKER_TAGS+=(
+              -t "${WORKER_REPO}:${MINOR_SERIES}"
+              -t "${WORKER_REPO}:latest"
+            )
+          fi
+
+          docker buildx build \
+            --load \
+            --provenance=false \
+            --sbom=false \
+            --target iam-server \
+            --build-arg VERSION="${VERSION}" \
+            --build-arg VCS_REF="${GITHUB_SHA}" \
+            --build-arg BUILD_DATE="${BUILD_DATE_UTC}" \
+            --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            "${SERVER_TAGS[@]}" \
+            .
+
+          docker buildx build \
+            --load \
+            --provenance=false \
+            --sbom=false \
+            --target iam-worker \
+            --build-arg VERSION="${VERSION}" \
+            --build-arg VCS_REF="${GITHUB_SHA}" \
+            --build-arg BUILD_DATE="${BUILD_DATE_UTC}" \
+            --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            "${WORKER_TAGS[@]}" \
+            .
+
+      - name: Smoke-test production OCI containers (NIST KATs, /health, /docs & salus CLI)
+        run: |
+          set -euo pipefail
+          CLI_VER_OUT="$(docker run --rm --entrypoint /usr/local/bin/salus "${SERVER_REPO}:${VERSION}" --version)"
+          test "${CLI_VER_OUT}" = "salus ${VERSION}"
+
+          docker run --rm --entrypoint /usr/local/bin/salus "${SERVER_REPO}:${VERSION}" \
+            kat-bench --iterations 10 \
+            | jq -er '.kat_verified == true' >/dev/null
+
+          docker run --rm --entrypoint /bin/sh "${WORKER_REPO}:${VERSION}" -ceu \
+            'test -x /usr/local/bin/iam-worker'
+
+          cleanup_smoke() {
+            docker logs salus-release-smoke 2>&1 | tail -n 40 || true
+            docker rm -f salus-release-smoke >/dev/null 2>&1 || true
+          }
+          trap cleanup_smoke EXIT
+
+          docker run -d \
+            --name salus-release-smoke \
+            -p 127.0.0.1:18460:8460 \
+            -e IAM_ENV=development \
+            "${SERVER_REPO}:${VERSION}"
+
+          curl --retry 20 --retry-delay 1 --retry-all-errors -fsS \
+            http://127.0.0.1:18460/health \
+            | jq -er --arg ver "${VERSION}" '.status == "ok" and .version == $ver and .pqc_kat_verified == true' >/dev/null
+
+          curl -fsS http://127.0.0.1:18460/docs >/dev/null
+          curl -fsS http://127.0.0.1:18460/openapi.yaml | grep -Fq "version: ${VERSION}"
+
+          trap - EXIT
+          docker rm -f salus-release-smoke >/dev/null
+
+      - name: Package standalone Linux x86_64 bundle, salus CLI & SHA256SUMS
+        run: |
+          set -euo pipefail
+          STAGE_NAME="salus-iam-auth-${VERSION}-linux-x86_64"
+          rm -rf dist/stage dist/stage-bin dist/assets
+          mkdir -p "dist/stage/${STAGE_NAME}/bin" "dist/stage/${STAGE_NAME}/docs" dist/stage-bin dist/assets
+
+          SERVER_CID="$(docker create "${SERVER_REPO}:${VERSION}")"
+          docker cp "${SERVER_CID}:/usr/local/bin/iam-server" dist/stage-bin/iam-server
+          docker cp "${SERVER_CID}:/usr/local/bin/salus" dist/stage-bin/salus
+          docker rm -f "${SERVER_CID}" >/dev/null
+
+          WORKER_CID="$(docker create "${WORKER_REPO}:${VERSION}")"
+          docker cp "${WORKER_CID}:/usr/local/bin/iam-worker" dist/stage-bin/iam-worker
+          docker rm -f "${WORKER_CID}" >/dev/null
+
+          install -m 0755 dist/stage-bin/iam-server "dist/stage/${STAGE_NAME}/bin/iam-server"
+          install -m 0755 dist/stage-bin/iam-worker "dist/stage/${STAGE_NAME}/bin/iam-worker"
+          install -m 0755 dist/stage-bin/salus "dist/stage/${STAGE_NAME}/bin/salus"
+
+          cp -a LICENSE README.md README.pt-BR.md SECURITY.md .env.example docker-compose.yml docker-compose.quickstart.yml "dist/stage/${STAGE_NAME}/"
+          cp -a migrations examples deploy scripts "dist/stage/${STAGE_NAME}/"
+          cp -a docs/contracts "dist/stage/${STAGE_NAME}/docs/"
+
+          tar -C dist/stage -czf "dist/assets/${STAGE_NAME}.tar.gz" "${STAGE_NAME}"
+          install -m 0755 dist/stage-bin/salus "dist/assets/salus-${VERSION}"
+
+          (
+            cd dist/assets
+            sha256sum \
+              "${STAGE_NAME}.tar.gz" \
+              "salus-${VERSION}" > SHA256SUMS
+            sha256sum -c SHA256SUMS
+            ls -lh
+          )
+
+      - name: Attach release assets to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if gh release view "${TAG_NAME}" >/dev/null 2>&1; then
+            gh release upload "${TAG_NAME}" dist/assets/* --clobber
+          else
+            CREATE_ARGS=(--verify-tag --title "Salus IAM Auth ${TAG_NAME}" --generate-notes)
+            if [ "${IS_PRERELEASE}" = "true" ]; then
+              CREATE_ARGS+=(--prerelease)
+            else
+              CREATE_ARGS+=(--latest)
+            fi
+            gh release create "${TAG_NAME}" dist/assets/* "${CREATE_ARGS[@]}"
+          fi
+
+      - name: Push OCI image tags to GitHub Container Registry (GHCR)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' "${GITHUB_TOKEN}" | docker login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
+          for repo in "${SERVER_REPO}" "${WORKER_REPO}"; do
+            docker push "${repo}:${VERSION}"
+            docker push "${repo}:v${VERSION}"
+            if [ "${IS_PRERELEASE}" = "false" ]; then
+              docker push "${repo}:${MINOR_SERIES}"
+              docker push "${repo}:latest"
+            fi
+          done

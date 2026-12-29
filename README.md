@@ -1,6 +1,6 @@
 **Language:** English | [Português (Brasil)](README.pt-BR.md)
 
-# Salus IAM Auth (`v1.2.0` — Auth 2027 Post-Quantum Reference)
+# Salus IAM Auth (`v1.2.1` — Auth 2027 Post-Quantum Reference)
 
 **Salus IAM Auth** is a Post-Quantum Multi-Tenant Identity & Access Management (IAM) control plane, OAuth 2.1 / OIDC / FIDO2 Passkeys Primary Identity Provider (IdP) with a Zero-CDN WCAG 2.1 AA Hosted Login & Consent UI, SCIM 2.0 Federation Broker, and Google Zanzibar Hybrid Authorization Engine (`RBAC O(1) + ReBAC Bounded-BFS + ABAC Caveats + Zookie`) written in **Rust 2024** and **PostgreSQL 16** under the **Apache-2.0** license.
 
@@ -10,7 +10,7 @@ Salus IAM Auth operates as the central Identity Provider (IdP) and Policy Decisi
 
 | Attribute | Value |
 |---|---|
-| Version | `1.2.0` (Auth 2027 Post-Quantum Reference) |
+| Version | `1.2.1` (Auth 2027 Post-Quantum Reference) |
 | License | [Apache-2.0](LICENSE) |
 | Toolchain | Rust `1.88+` (`edition = "2024"`), 16-member workspace, `#![deny(unsafe_code, clippy::unwrap_used, clippy::expect_used, clippy::panic)]` |
 | Database | PostgreSQL `16` (`:8469`, 7 isolated schemas, 27 tables, `V1..V10` + rollbacks, zero cross-schema foreign keys or `JOIN`s) |
@@ -22,6 +22,7 @@ Salus IAM Auth operates as the central Identity Provider (IdP) and Policy Decisi
 
 | Capability | Status | Reference |
 |---|---|---|
+| ✅ Declarative Wally West CI/CD Bootstrap (`examples/wally-west-bootstrap.json`, `0600` `<slug>-s2s.env`), PG16 B-Tree PQC Index Fix (`V10` + ordered `01_V1..10_V10` initdb) & Automated GHCR Release Pipeline | Implemented (`v1.2.1`) | [examples/wally-west-bootstrap.json](examples/wally-west-bootstrap.json) |
 | ✅ Client App Lifecycle (`PATCH`/`DELETE /apps/{client_id}`, `:rotate-secret`) & `allowed_audiences` S2S/Token-Exchange Enforcement (`400 invalid_target`) | Implemented (`v1.2.0`) | [docs/contracts/openapi-v1.yaml](docs/contracts/openapi-v1.yaml) |
 | ✅ Built-In Zero-CDN Interactive API Portal (`GET /docs`), Live OpenAPI 3.1 (`GET /openapi.yaml`, `50` paths), gRPC AuthZ v1 Protobuf & Spine (`AD-01..AD-14`) | Implemented (`v1.1.1`) | [docs/contracts/openapi-v1.yaml](docs/contracts/openapi-v1.yaml) |
 | ✅ Auth 2027 PQC Core: CFRG X-Wing, NIST SP 800-227 `MAL-BIND` v2, RFC 10073, RFC 9964 `AKP`, RFC 9864 `Ed25519`, pinned `SHA3-256` KATs | Implemented (`v1.1.0`) | [docs/en/04-criptografia-pos-quantica/padrao-auth-2027-xwing-rfc10073-e-dpop.md](docs/en/04-criptografia-pos-quantica/padrao-auth-2027-xwing-rfc10073-e-dpop.md) |
@@ -309,7 +310,7 @@ salus-iam-auth/
 ├── migrations/                           # PostgreSQL 16 migrations V1..V10 + migrations/rollback/V1..V10
 ├── deploy/                               # preflight-check.sh & prometheus-alerts.yml (11 SLO/security rules)
 ├── scripts/                              # db-backup.sh & fail-closed db-restore.sh (7 schemas + 4 WORM triggers)
-├── CHANGELOG.md                          # Keep a Changelog release history (v1.0.0 .. v1.2.0)
+├── CHANGELOG.md                          # Keep a Changelog release history (v1.0.0 .. v1.2.1)
 └── docs/                                 # OpenAPI 3.1 / Protobuf contracts + 32 guides in docs/ (PT) & docs/en/ (EN)
 ```
 
@@ -356,7 +357,7 @@ See [.env.example](.env.example) for the full template.
 
 ## Documentation (`32` Bilingual Operational & Scientific Guides)
 
-Portuguese guides live in `docs/` ([docs/manifest.json](docs/manifest.json)) and English guides live in `docs/en/` ([docs/en/manifest.json](docs/en/manifest.json)) with 1:1 matching slugs (`version: "1.2.0"`). Open limits and roadmap items are consolidated exclusively in [docs/en/02-operacao-e-deploy/roadmap-limites-e-features.md](docs/en/02-operacao-e-deploy/roadmap-limites-e-features.md).
+Portuguese guides live in `docs/` ([docs/manifest.json](docs/manifest.json)) and English guides live in `docs/en/` ([docs/en/manifest.json](docs/en/manifest.json)) with 1:1 matching slugs (`version: "1.2.1"`). Open limits and roadmap items are consolidated exclusively in [docs/en/02-operacao-e-deploy/roadmap-limites-e-features.md](docs/en/02-operacao-e-deploy/roadmap-limites-e-features.md).
 
 | Track | Guides in `docs/en/` |
 | :--- | :--- |
