@@ -473,4 +473,46 @@ async fn pg16_e2e_client_lifecycle_allowed_audiences_and_idor() {
     )
     .await;
     assert_eq!(st_del2, StatusCode::NOT_FOUND);
+
+    // 9. Regression V10: Enroll real 2,603-byte Base64URL ML-DSA-65 Tier 1 device key in PG16 without B-Tree 2704 B overflow
+    let pqc_dev = kernel_pqc::HybridSigner::generate("pg16-tier1-mldsa65-dev-01")
+        .expect("HybridSigner::generate");
+    let dev_jwk = pqc_dev.verifying_key().to_composite_jwk();
+    assert!(
+        dev_jwk.mldsa65_pub_b64u.len() >= 2600,
+        "ML-DSA-65 Base64URL pubkey must be >= 2600 B"
+    );
+    let thumb = bc_bot_defense::compute_composite_key_thumbprint(
+        &dev_jwk.ed25519_pub_b64u,
+        &dev_jwk.mldsa65_pub_b64u,
+    );
+    let root_uuid = Uuid::parse_str(&root_tid).expect("valid root_tid uuid");
+    sqlx::query(
+        r#"
+        INSERT INTO defense.client_device_keys (
+            tenant_id, key_id, attestation_kind, suite_id, device_label,
+            ed25519_pub_b64u, mldsa65_pub_b64u, public_key_thumbprint_sha256, status
+        ) VALUES ($1, $2, 'pqc_device_ed25519_mldsa65', 'Ed25519+ML-DSA-65', 'CI PG16 Tier1 PQC Workstation', $3, $4, $5, 'active')
+        "#,
+    )
+    .bind(root_uuid)
+    .bind("pg16-tier1-mldsa65-dev-01")
+    .bind(&dev_jwk.ed25519_pub_b64u)
+    .bind(&dev_jwk.mldsa65_pub_b64u)
+    .bind(&thumb)
+    .execute(&pool)
+    .await
+    .expect("inserting full 2,603-byte ML-DSA-65 Tier 1 device key must not overflow B-Tree index");
+
+    let def_repo = bc_bot_defense::PgDefenseRepository::new(pool.clone());
+    let loaded_dev = bc_bot_defense::DeviceKeyRegistryPort::find_active_by_thumbprint(
+        &def_repo,
+        TenantId::from_uuid(root_uuid),
+        &thumb,
+    )
+    .await
+    .expect("find_active_by_thumbprint query must succeed")
+    .expect("enrolled Tier 1 ML-DSA-65 device key must be found");
+    assert_eq!(loaded_dev.key_id, "pg16-tier1-mldsa65-dev-01");
+    assert_eq!(loaded_dev.mldsa65_pub_b64u, dev_jwk.mldsa65_pub_b64u);
 }
