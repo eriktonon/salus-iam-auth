@@ -154,10 +154,16 @@ jobs:
           }
           trap cleanup_smoke EXIT
 
+          SMOKE_SEED="$(openssl rand -hex 64)"
+          SMOKE_HMAC="$(openssl rand -hex 32)"
+          SMOKE_SETUP="$(openssl rand -hex 32)"
           docker run -d \
             --name salus-release-smoke \
             -p 127.0.0.1:18460:8460 \
             -e IAM_ENV=development \
+            -e IAM_PQC_MASTER_SEED_HEX="${SMOKE_SEED}" \
+            -e IAM_BOT_DEFENSE_HMAC_SECRET="${SMOKE_HMAC}" \
+            -e IAM_BOOTSTRAP_SETUP_TOKEN="${SMOKE_SETUP}" \
             "${SERVER_REPO}:${VERSION}"
 
           curl --retry 20 --retry-delay 1 --retry-all-errors -fsS \
