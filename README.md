@@ -13,7 +13,7 @@ Salus IAM Auth operates as the central Identity Provider (IdP) and Policy Decisi
 | Version | `1.2.0` (Auth 2027 Post-Quantum Reference) |
 | License | [Apache-2.0](LICENSE) |
 | Toolchain | Rust `1.88+` (`edition = "2024"`), 16-member workspace, `#![deny(unsafe_code, clippy::unwrap_used, clippy::expect_used, clippy::panic)]` |
-| Database | PostgreSQL `16` (`:8469`, 7 isolated schemas, 27 tables, `V1..V9` + rollbacks, zero cross-schema foreign keys or `JOIN`s) |
+| Database | PostgreSQL `16` (`:8469`, 7 isolated schemas, 27 tables, `V1..V10` + rollbacks, zero cross-schema foreign keys or `JOIN`s) |
 | Post-Quantum Cryptography | NIST FIPS 203 (`ML-KEM-768/1024`) + **CFRG X-Wing** + **NIST SP 800-227 `MAL-BIND` v2**, FIPS 204 (`ML-DSA-65`, `fips204 0.5.2`) + **RFC 10073** (`id-MLDSA65-Ed25519-SHA512`) + **RFC 9964 `AKP`**, FIPS 205 (`SLH-DSA-SHAKE-128f`), TLS 1.3 `X25519MLKEM768` (`rustls` + `aws-lc-rs`) |
 | Classical & Sender-Constrained | `ed25519-dalek 3.0.0` (**RFC 9864 `Ed25519`**), `x25519-dalek 3.0.0`, **RFC 9449 DPoP** (`< 8,192 B` header budget), COSE `-49` Passkey verification, `AES-256-GCM`, `Argon2id` (`64 MiB`, `t=3`, `p=1`), `Zeroizing<T>` |
 | Runtime Footprint | Modular monolith (`:8460` HTTPS REST/OIDC/SCIM + Hosted Login UI + `/docs` Interactive Portal, `:8461` HTTP/2 gRPC AuthZ, `127.0.0.1:8462` `/metrics`) + `salus-cli` |
@@ -64,7 +64,7 @@ Public authentication routes are guarded before PostgreSQL pool acquisition by `
 
 ### 4. Seven Isolated PostgreSQL 16 Schemas, `< 2 ms` Zanzibar & `SLH-DSA` WORM Audit (`AD-03`, `AD-08`, `AD-10`)
 
-Persistence is partitioned across **7 isolated PostgreSQL 16 schemas** (`kernel`, `tenants`, `defense`, `authn`, `federation`, `authz`, `audit`) totaling **27 tables** (`migrations/V1..V9`), with connection caps (`iam-server <= 20`, `iam-worker <= 8`), an 8-slot `512 MiB` Argon2id semaphore bulkhead, `< 2 ms` `Bounded-BFS` Zanzibar graph evaluation with monotonic `Zookie (u64)` consistency, and append-only `SHA3-256` audit chains batch-anchored asynchronously by `iam-worker` with **NIST FIPS 205 `SLH-DSA-SHAKE-128f`** (`17,088 B`) signatures.
+Persistence is partitioned across **7 isolated PostgreSQL 16 schemas** (`kernel`, `tenants`, `defense`, `authn`, `federation`, `authz`, `audit`) totaling **27 tables** (`migrations/V1..V10`, including the `V10` B-Tree `INCLUDE` tuple-size fix for `1,952 B` `ML-DSA-65` device keys), with connection caps (`iam-server <= 20`, `iam-worker <= 8`), an 8-slot `512 MiB` Argon2id semaphore bulkhead, `< 2 ms` `Bounded-BFS` Zanzibar graph evaluation with monotonic `Zookie (u64)` consistency, and append-only `SHA3-256` audit chains batch-anchored asynchronously by `iam-worker` with **NIST FIPS 205 `SLH-DSA-SHAKE-128f`** (`17,088 B`) signatures.
 
 ---
 
@@ -105,7 +105,7 @@ flowchart TB
     end
 
     subgraph Backing["Persistence & Secret Stores"]
-        PG["PostgreSQL 16 (:8469 | 7 Isolated Schemas / 27 Tables / V1..V9)"]
+        PG["PostgreSQL 16 (:8469 | 7 Isolated Schemas / 27 Tables / V1..V10)"]
         VAULT["LocalSealedVault (0600 Standalone) OR HTTP KV v2 (Vault / OpenBao)"]
     end
 
@@ -167,7 +167,7 @@ curl -fsS http://127.0.0.1:8460/health | jq '{status, pqc_kat_verified, active_s
 set -a && . ./.env && set +a
 mkdir -p ./out-creds
 
-# Community demo realm ('acme') — or pass examples/lastro-bootstrap.json for Lastro Four-Eyes + PQC Agent
+# Community demo realm ('acme') — or pass examples/lastro-bootstrap.json / examples/wally-west-bootstrap.json
 salus bootstrap apply \
   --url http://127.0.0.1:8460 \
   --setup-token "${IAM_BOOTSTRAP_SETUP_TOKEN}" \
@@ -289,7 +289,7 @@ pub fn verify_sender_constrained_pqc_call(
 
 ### 3. Wally West CI/CD
 
-Configure `WALLY_SALUS_ISSUER_URL=https://<salus-host>:8460/t/<tenant>`, `WALLY_SALUS_AUDIENCE=wally-west-api`, `WALLY_SALUS_CONTROL_PLANE_AUDIENCE=sovereign-iam-api`, `WALLY_SALUS_CLIENT_ID`, `WALLY_SALUS_CLIENT_SECRET`, and `WALLY_SALUS_REQUIRED=true`.
+Bootstrap the `wally` realm in one command (`salus bootstrap apply --file examples/wally-west-bootstrap.json --out-creds ./out-creds`), generating `0600` `./out-creds/wally-s2s.env` with `WALLY_SALUS_ISSUER_URL=https://<salus-host>:8460/t/wally`, `WALLY_SALUS_AUDIENCE=wally-west-api`, `WALLY_SALUS_CONTROL_PLANE_AUDIENCE=sovereign-iam-api`, `WALLY_SALUS_CLIENT_ID`, `WALLY_SALUS_CLIENT_SECRET`, and `WALLY_SALUS_REQUIRED=true` (`allowed_audiences: ["wally-west-api", "sovereign-iam-api"]`).
 
 ---
 
@@ -303,13 +303,13 @@ salus-iam-auth/
 ├── Dockerfile                            # Hardened multi-stage rootless build (iam-server, iam-worker, salus-cli)
 ├── docker-compose.yml                    # Enterprise Compose stack (:8460..8469, HttpKvVaultAdapter, fail-closed env)
 ├── docker-compose.quickstart.yml         # < 60s standalone stack (LocalSealedVaultAdapter, zero external Vault)
-├── examples/                             # Declarative bootstrap manifests (community-demo & lastro)
+├── examples/                             # Declarative bootstrap manifests (community-demo, lastro & wally-west)
 ├── bins/                                 # Executable composition roots (iam-server, iam-worker, salus-cli)
 ├── crates/                               # 6 kernel-* crates, iam-pqc-sdk, and 6 bc-* Bounded Contexts
-├── migrations/                           # PostgreSQL 16 migrations V1..V9 + migrations/rollback/V1..V9
+├── migrations/                           # PostgreSQL 16 migrations V1..V10 + migrations/rollback/V1..V10
 ├── deploy/                               # preflight-check.sh & prometheus-alerts.yml (11 SLO/security rules)
 ├── scripts/                              # db-backup.sh & fail-closed db-restore.sh (7 schemas + 4 WORM triggers)
-├── CHANGELOG.md                          # Keep a Changelog release history (v1.0.0 .. v1.1.0)
+├── CHANGELOG.md                          # Keep a Changelog release history (v1.0.0 .. v1.2.0)
 └── docs/                                 # OpenAPI 3.1 / Protobuf contracts + 32 guides in docs/ (PT) & docs/en/ (EN)
 ```
 

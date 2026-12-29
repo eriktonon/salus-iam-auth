@@ -11,10 +11,18 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). O v
 - **Ciclo de Vida Completo de Client Apps (`P0-1`, `bc-tenants` & `iam-server`):**
   - Novos endpoints administrativos autenticados em `/api/v1/tenants/{tenant_id}/apps/{client_id}` (`PATCH` para atualizar `status`, `allowed_scopes`, `allowed_audiences` e `access_token_ttl_seconds` `60..900`; `DELETE` para revogação lógica idempotente com limpeza do segredo) e `POST /api/v1/tenants/{tenant_id}/apps/{client_id}:rotate-secret` (rotação imediata de `client_secret` Argon2id com devolução única e invalidação instantânea do segredo anterior).
   - Validação estrita de `allowed_audiences` (RFC 3986 / identificadores sem wildcard, até 32 audiências), `access_token_ttl_seconds` (`60..900`) e bloqueio de grants privilegiados em clientes de plugins, com trilha de auditoria WORM (`CLIENT_APP_UPDATED`, `CLIENT_APP_SECRET_ROTATED`, `CLIENT_APP_REVOKED`) e contrato atualizado em `docs/contracts/openapi-v1.yaml`.
-  - Nova suíte de integração E2E real contra PostgreSQL 16 (`bins/iam-server/tests/pg16_client_lifecycle_test.rs`) validando todas as migrations `V1..V9`, `PATCH`, `:rotate-secret`, `DELETE`, `allowed_audiences` e trilha WORM.
+  - Nova suíte de integração E2E real contra PostgreSQL 16 (`bins/iam-server/tests/pg16_client_lifecycle_test.rs`) validando todas as migrations `V1..V10`, `PATCH`, `:rotate-secret`, `DELETE`, `allowed_audiences` e trilha WORM.
 - **Enforcement de `allowed_audiences` em OAuth 2.1 S2S e RFC 8693 (`P0-2`, `bc-authn-oidc`):**
   - `grant_type=client_credentials` e `grant_type=urn:ietf:params:oauth:grant-type:token-exchange` validam a audiência solicitada contra a allowlist `allowed_audiences` do client app, rejeitando desvios com `400 invalid_target` (impedindo escalonamento lateral entre serviços ou plugins como `aud=wally-west-api`).
   - Retrocompatibilidade preservada para clientes legados com `allowed_audiences=[]` (emissão permitida com log de aviso estruturado para migração assistida).
+- **Bootstrap Declarativo 1-Comando para Wally West CI/CD (`salus-cli` & `examples/wally-west-bootstrap.json`):**
+  - `salus bootstrap apply` propaga `allowed_audiences` no registro de client apps, prioriza correspondência idempotente por `name` e emite automaticamente `<slug>-s2s.env` (`0600`) com `SALUS_S2S_*` e `WALLY_SALUS_*` ao lado de `<slug>-oidc.env` e `salus-agent-creds.json`.
+  - Novo manifesto oficial `examples/wally-west-bootstrap.json` (`wally-west-console` + `wally-west-s2s-pqc` com `allowed_audiences: ["wally-west-api", "sovereign-iam-api"]`) e guias bilíngues atualizados em `docs/05-integracao-de-produtos/wally-west-aegis-e-novos-produtos.md` e `docs/en/05-integracao-de-produtos/wally-west-aegis-e-novos-produtos.md` (`v1.2.0`).
+
+### Fixed
+
+- **Índice B-Tree de Chaves Pós-Quânticas de Dispositivo (`V10__fix_pqc_device_keys_btree_overflow.sql` + `V10__rollback.sql`):**
+  - Reconstrução idempotente de `defense.idx_client_device_keys_active_lookup` removendo `mldsa65_pub_b64u` (`1.952 B` brutos / `2.603 B` Base64URL) e `privacy_pass_pub_b64u` do payload `INCLUDE`, mantendo as tuplas do índice B-Tree `< 200 B` (abaixo do limite `BTMaxItemSize` de `2.704 B` do PostgreSQL 16).
 
 ## [1.1.1] - 2026-12-26
 

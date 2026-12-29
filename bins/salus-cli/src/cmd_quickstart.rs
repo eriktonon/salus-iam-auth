@@ -46,6 +46,8 @@ pub struct ClientAppSpec {
     #[serde(default)]
     pub redirect_uris: Vec<String>,
     pub allowed_grant_types: Vec<String>,
+    #[serde(default)]
+    pub allowed_audiences: Vec<String>,
     pub allowed_scopes: Vec<String>,
     #[serde(default)]
     pub require_dpop: bool,
@@ -171,7 +173,7 @@ pub fn run_quickstart_init(env_out: &Path, force: bool) -> Result<(), CliError> 
     Ok(())
 }
 
-/// Writes `0600` Relying Party OIDC `.env` and S2S PQC DPoP agent JSON artifacts (`--out-creds`).
+/// Writes `0600` Relying Party OIDC/S2S `.env` files and S2S PQC DPoP agent JSON artifacts (`--out-creds`).
 pub fn emit_consumer_cred_files(
     dir: &Path,
     base_url: &str,
@@ -225,7 +227,25 @@ pub fn emit_consumer_cred_files(
         .s2s_pqc_app
         .default_audience
         .as_deref()
+        .or_else(|| m.s2s_pqc_app.allowed_audiences.first().map(String::as_str))
         .unwrap_or("lastro-api");
+    let s2s_secret = s2s.1.as_deref().unwrap_or("REUSED_EXISTING_SECRET");
+    let s2s_env_path = dir.join(format!("{slug}-s2s.env"));
+    let s2s_env = Zeroizing::new(format!(
+        "SALUS_S2S_ISSUER={issuer}\n\
+         SALUS_S2S_CLIENT_ID={}\n\
+         SALUS_S2S_CLIENT_SECRET={s2s_secret}\n\
+         SALUS_S2S_AUDIENCE={aud}\n\
+         WALLY_SALUS_ISSUER_URL={issuer}\n\
+         WALLY_SALUS_AUDIENCE={aud}\n\
+         WALLY_SALUS_CONTROL_PLANE_AUDIENCE=sovereign-iam-api\n\
+         WALLY_SALUS_CLIENT_ID={}\n\
+         WALLY_SALUS_CLIENT_SECRET={s2s_secret}\n\
+         WALLY_SALUS_REQUIRED=true\n",
+        s2s.0, s2s.0,
+    ));
+    write_secret_file_0600(&s2s_env_path, s2s_env.as_bytes())?;
+
     let scope = m.s2s_pqc_app.default_scope.clone().unwrap_or_else(|| {
         m.s2s_pqc_app
             .allowed_scopes
@@ -254,6 +274,7 @@ pub fn emit_consumer_cred_files(
     write_secret_file_0600(&agent_path, agent_json.as_slice())?;
     Ok(vec![
         oidc_env_path.display().to_string(),
+        s2s_env_path.display().to_string(),
         agent_path.display().to_string(),
     ])
 }

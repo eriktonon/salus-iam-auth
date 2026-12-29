@@ -59,7 +59,16 @@ services:
       - shared_preload_libraries=pg_stat_statements
     volumes:
       - sovereign_iam_pgdata:/var/lib/postgresql/data
-      - ./migrations:/docker-entrypoint-initdb.d:ro
+      - ./migrations/V1__kernel_outbox_and_inbox.sql:/docker-entrypoint-initdb.d/01_V1__kernel_outbox_and_inbox.sql:ro
+      - ./migrations/V2__tenants_and_signing_keys.sql:/docker-entrypoint-initdb.d/02_V2__tenants_and_signing_keys.sql:ro
+      - ./migrations/V3__defense_nonces_and_attestations.sql:/docker-entrypoint-initdb.d/03_V3__defense_nonces_and_attestations.sql:ro
+      - ./migrations/V4__authn_principals_passkeys_oauth2.sql:/docker-entrypoint-initdb.d/04_V4__authn_principals_passkeys_oauth2.sql:ro
+      - ./migrations/V5__federation_idps_and_scim.sql:/docker-entrypoint-initdb.d/05_V5__federation_idps_and_scim.sql:ro
+      - ./migrations/V6__authz_zanzibar_schemas_and_tuples.sql:/docker-entrypoint-initdb.d/06_V6__authz_zanzibar_schemas_and_tuples.sql:ro
+      - ./migrations/V7__audit_worm_hash_chain.sql:/docker-entrypoint-initdb.d/07_V7__audit_worm_hash_chain.sql:ro
+      - ./migrations/V8__least_privilege_db_roles.sql:/docker-entrypoint-initdb.d/08_V8__least_privilege_db_roles.sql:ro
+      - ./migrations/V9__auth2027_dpop_xwing_and_consent.sql:/docker-entrypoint-initdb.d/09_V9__auth2027_dpop_xwing_and_consent.sql:ro
+      - ./migrations/V10__fix_pqc_device_keys_btree_overflow.sql:/docker-entrypoint-initdb.d/10_V10__fix_pqc_device_keys_btree_overflow.sql:ro
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=64m
       - /run/postgresql:rw,noexec,nosuid,size=16m
