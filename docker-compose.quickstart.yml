@@ -104,7 +104,7 @@ services:
       args:
         VERSION: "${IAM_VERSION:-1.2.1}"
         VCS_REF: "${IAM_VCS_REF:-quickstart}"
-    image: "${IAM_SERVER_IMAGE:-salus-iam-auth/iam-server}:${IAM_IMAGE_TAG:-quickstart}"
+    image: "${IAM_SERVER_IMAGE:-ghcr.io/eriktonon/salus-iam-auth}:${IAM_IMAGE_TAG:-1.2.1}"
     container_name: salus_quickstart_server
     restart: unless-stopped
     user: "10001:10001"
@@ -187,7 +187,7 @@ services:
       args:
         VERSION: "${IAM_VERSION:-1.2.1}"
         VCS_REF: "${IAM_VCS_REF:-quickstart}"
-    image: "${IAM_WORKER_IMAGE:-salus-iam-auth/iam-worker}:${IAM_IMAGE_TAG:-quickstart}"
+    image: "${IAM_WORKER_IMAGE:-ghcr.io/eriktonon/salus-iam-worker}:${IAM_IMAGE_TAG:-1.2.1}"
     container_name: salus_quickstart_worker
     restart: unless-stopped
     user: "10001:10001"

@@ -115,7 +115,7 @@ services:
       args:
         VERSION: "${IAM_VERSION:-1.2.1}"
         VCS_REF: "${IAM_VCS_REF:-main}"
-    image: "${IAM_SERVER_IMAGE:-salus-iam-auth/iam-server}:${IAM_IMAGE_TAG:-1.2.1}"
+    image: "${IAM_SERVER_IMAGE:-ghcr.io/eriktonon/salus-iam-auth}:${IAM_IMAGE_TAG:-1.2.1}"
     container_name: sovereign_iam_server
     restart: unless-stopped
     user: "10001:10001"
@@ -221,7 +221,7 @@ services:
       args:
         VERSION: "${IAM_VERSION:-1.2.1}"
         VCS_REF: "${IAM_VCS_REF:-main}"
-    image: "${IAM_WORKER_IMAGE:-salus-iam-auth/iam-worker}:${IAM_IMAGE_TAG:-1.2.1}"
+    image: "${IAM_WORKER_IMAGE:-ghcr.io/eriktonon/salus-iam-worker}:${IAM_IMAGE_TAG:-1.2.1}"
     container_name: sovereign_iam_worker
     restart: unless-stopped
     # INVARIANT: Background daemon — ZERO host ports exposed!
