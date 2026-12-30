@@ -24,6 +24,8 @@ version = "1.2.1"
 edition = "2024"
 rust-version = "1.88"
 license = "Apache-2.0"
+repository = "https://github.com/eriktonon/salus-iam-auth"
+homepage = "https://github.com/eriktonon/salus-iam-auth"
 
 [workspace.lints.rust]
 unsafe_code = "deny"
@@ -35,13 +37,13 @@ panic = "deny"
 
 [workspace.dependencies]
 # Internal workspace crates
-kernel-types = { path = "crates/kernel-types" }
-kernel-pqc = { path = "crates/kernel-pqc" }
-kernel-http-guard = { path = "crates/kernel-http-guard" }
-kernel-vault = { path = "crates/kernel-vault" }
-kernel-outbox = { path = "crates/kernel-outbox" }
-kernel-observability = { path = "crates/kernel-observability" }
-iam-pqc-sdk = { path = "crates/iam-pqc-sdk" }
+kernel-types = { version = "1.2.1", path = "crates/kernel-types" }
+kernel-pqc = { version = "1.2.1", path = "crates/kernel-pqc" }
+kernel-http-guard = { version = "1.2.1", path = "crates/kernel-http-guard" }
+kernel-vault = { version = "1.2.1", path = "crates/kernel-vault" }
+kernel-outbox = { version = "1.2.1", path = "crates/kernel-outbox" }
+kernel-observability = { version = "1.2.1", path = "crates/kernel-observability" }
+iam-pqc-sdk = { version = "1.2.1", path = "crates/iam-pqc-sdk" }
 bc-tenants = { path = "crates/bc-tenants" }
 bc-bot-defense = { path = "crates/bc-bot-defense" }
 bc-authn-oidc = { path = "crates/bc-authn-oidc" }
