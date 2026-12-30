@@ -160,7 +160,9 @@ jobs:
             | jq -er --arg ver "${VERSION}" '.status == "ok" and .version == $ver and .pqc_kat_verified == true' >/dev/null
 
           curl -fsS http://127.0.0.1:18460/docs >/dev/null
-          curl -fsS http://127.0.0.1:18460/openapi.yaml | grep -Fq "version: ${VERSION}"
+          curl -fsS http://127.0.0.1:18460/openapi.yaml -o /tmp/openapi.yaml
+          grep -Fq "version: ${VERSION}" /tmp/openapi.yaml
+          rm -f /tmp/openapi.yaml
 
           trap - EXIT
           docker rm -f salus-release-smoke >/dev/null
@@ -292,8 +294,9 @@ jobs:
           set -euo pipefail
           (
             cd dist/assets
-            rm -f SHA256SUMS
-            ls -1 | sort | xargs sha256sum > SHA256SUMS
+            rm -f SHA256SUMS /tmp/SHA256SUMS.tmp
+            ls -1 | sort | xargs sha256sum > /tmp/SHA256SUMS.tmp
+            mv /tmp/SHA256SUMS.tmp SHA256SUMS
             sha256sum -c SHA256SUMS
             ls -lh
           )
