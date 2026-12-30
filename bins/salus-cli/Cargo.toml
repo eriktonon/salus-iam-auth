@@ -4,6 +4,12 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "../../README.md"
+description = "Operational CLI for Salus IAM Auth: 60s quickstart, realm bootstrap, RFC 9449 PQC DPoP proofs, offline token verification, healthchecks, and NIST KAT benchmarks."
+keywords = ["iam", "pqc", "oidc", "dpop", "cli"]
+categories = ["command-line-utilities", "authentication", "cryptography"]
 
 [lints]
 workspace = true

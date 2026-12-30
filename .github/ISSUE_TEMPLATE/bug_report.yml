@@ -1,0 +1,27 @@
+name: Bug Report
+description: Report a reproducible defect in Salus IAM Auth (iam-server, iam-worker, salus CLI, or iam-pqc-sdk)
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Salus IAM Auth Version & Environment
+      description: Release tag or commit SHA, PostgreSQL 16 version, and deployment mode (quickstart Compose, production Compose, SDK).
+      placeholder: "v1.2.1 — Docker Compose (PostgreSQL 16.16)"
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal Reproduction Steps
+      description: Exact `salus` CLI commands, API request payload (redacted), or Rust SDK snippet reproducing the defect.
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: Observed vs. Expected Behavior
+      description: Include HTTP status, error code, or JSON log lines (never paste seeds, tokens, or secrets).
+    validations:
+      required: true

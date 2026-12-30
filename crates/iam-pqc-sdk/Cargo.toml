@@ -4,6 +4,12 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "../../README.md"
+description = "Zero-DB offline verifier SDK for Salus IAM Auth: Ed25519, ML-DSA-65 AKP, RFC 10073 hybrid JWS, RFC 9449 PQC DPoP, and SLH-DSA WORM receipts."
+keywords = ["pqc", "oidc", "jwt", "dpop", "ml-dsa"]
+categories = ["authentication", "cryptography"]
 
 [lints]
 workspace = true

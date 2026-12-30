@@ -1,10 +1,21 @@
 **Idioma:** Português (Brasil) | [English](README.md)
 
-# Salus IAM Auth (`v1.2.1`)
+# Salus IAM Auth: Servidor IAM Pós-Quântico OAuth 2.1 / OIDC e Motor Zanzibar em Rust (`v1.2.1`)
 
-O Salus IAM Auth é um servidor multi-tenant de identidade OAuth 2.1 / OIDC e motor de autorização Zanzibar escrito em Rust 2024 com PostgreSQL 16 (Apache-2.0). Ele resolve a adoção prática de criptografia pós-quântica padronizada pelo NIST (`ML-KEM-768` / `X-Wing` / `ML-DSA-65` / `SLH-DSA-SHAKE-128f`) sem estourar o limite de cookies dos navegadores nem o teto de cabeçalhos HTTP de proxies reversos.
+[![CI](https://github.com/eriktonon/salus-iam-auth/actions/workflows/ci.yml/badge.svg)](https://github.com/eriktonon/salus-iam-auth/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/eriktonon/salus-iam-auth)](https://github.com/eriktonon/salus-iam-auth/releases/latest)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![Distroless Runtime](https://img.shields.io/badge/runtime-56_MiB_Zero--OpenSSL_Distroless-005D5D)](Dockerfile)
 
-As crates internas preservam os nomes de runtime `sovereign-iam` (`iam-server` nas portas `:8460`/`:8461`/`:8462` junto do `iam-worker` e da CLI `salus`). Aplicações consumidoras acoplam-se como Relying Parties OIDC padrão ou validam tokens pós-quânticos offline via `iam-pqc-sdk`.
+O Salus IAM Auth é um provedor self-hosted multi-tenant de identidade OAuth 2.1 / OpenID Connect (OIDC), Passkeys FIDO2, SCIM 2.0 e motor de autorização Google Zanzibar (ReBAC/RBAC/ABAC) escrito em Rust 2024 com PostgreSQL 16 (Apache-2.0). Ele viabiliza criptografia pós-quântica padronizada pelo NIST (`ML-KEM-768` / `X-Wing` / `ML-DSA-65` / `SLH-DSA-SHAKE-128f`) sem estourar o limite de `4 KB` de cookies dos navegadores nem o teto de `8 KB` de cabeçalhos HTTP de proxies reversos.
+
+As crates internas preservam os nomes de runtime `sovereign-iam` (`iam-server` nas portas `:8460`/`:8461`/`:8462` em imagem Distroless Zero-OpenSSL de `56 MiB`, junto do `iam-worker` e da CLI `salus`). Aplicações consumidoras como o [Wally West CI/CD](https://github.com/eriktonon/wally-west) acoplam-se como Relying Parties OIDC padrão ou validam tokens pós-quânticos offline via `iam-pqc-sdk`.
+
+| Stack de Identidade / AuthZ | Runtime e Imagem Base | Zanzibar ReBAC Embutido | PQC NIST FIPS 203/204/205 | Quando Outra Solução Atende Melhor |
+| :--- | :--- | :--- | :--- | :--- |
+| **Salus IAM Auth (`v1.2.1`)** | Rust 2024 (`56 MiB` Distroless Zero-OpenSSL) | Nativo (`:8461` gRPC + REST + Zookie) | Nativo (`X-Wing`, `ML-DSA-65`, `RFC 10073`, WORM `SLH-DSA`, TLS `X25519MLKEM768`) | Federação SAML 2.0 XML legada ou bind LDAP direto (não suportados) |
+| **Keycloak** | Java / Quarkus (`512 MiB+` heap JVM) | Não (RBAC / políticas UMA) | Clássica RSA / ECDSA / Ed25519 | SAML 2.0 legado, sincronização Kerberos/LDAP e SPIs Java |
+| **Ory Hydra + Keto** | Go (daemons separados para OAuth2 e Zanzibar) | Deploy separado do Keto | JOSE / JWK clássica | Times que já operam a malha separada Hydra + Kratos + Keto |
 
 | Propriedade | Detalhes |
 |---|---|

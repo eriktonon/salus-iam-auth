@@ -1,0 +1,19 @@
+name: Feature Request
+description: Propose an RFC/OIDC capability, PQC suite enhancement, Zanzibar feature, or SDK ergonomics improvement
+title: "[Feat]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Identity or Authorization Use Case
+      description: Describe the protocol requirement, RFC, or operational constraint you need to solve.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Contract & Bounded-Context Fit
+      description: Which crate (`kernel-*`, `bc-*`, `iam-pqc-sdk`, `salus-cli`, `iam-server`, `iam-worker`) owns this change?
+    validations:
+      required: true

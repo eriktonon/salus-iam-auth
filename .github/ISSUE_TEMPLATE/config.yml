@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Private Security & Cryptographic Vulnerability Report
+    url: https://github.com/eriktonon/salus-iam-auth/security/advisories/new
+    about: Report PQC, OAuth 2.1, WebAuthn, or Zanzibar security issues privately under coordinated disclosure.
+  - name: Architecture Q&A and Community Discussions
+    url: https://github.com/eriktonon/salus-iam-auth/discussions
+    about: Ask questions about OIDC Relying Party onboarding, iam-pqc-sdk, DPoP, SCIM 2.0, or Zanzibar schemas.

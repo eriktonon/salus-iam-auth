@@ -4,6 +4,12 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "../../README.md"
+description = "Core strongly-typed domain identifiers, multi-tenant context, and error primitives for Salus IAM Auth."
+keywords = ["iam", "zanzibar", "multi-tenant", "authz", "oidc"]
+categories = ["authentication"]
 
 [lints]
 workspace = true
