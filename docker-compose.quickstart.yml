@@ -13,7 +13,7 @@ name: salus-iam-quickstart
 
 services:
   sovereign-iam-db:
-    image: postgres:16.8-alpine3.21
+    image: postgres:16.16-alpine3.25
     container_name: salus_quickstart_db
     restart: unless-stopped
     ports:

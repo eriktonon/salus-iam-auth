@@ -1,0 +1,7 @@
+# OSV-Scanner allowlist for Salus IAM Auth (fail-closed on all unapproved advisories).
+# Every entry MUST include an explicit expiration date (`effectiveUntil`) and technical rationale.
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0543"
+effectiveUntil = 2027-06-30
+reason = "Informational unmaintained notice on chrono 0.4.46 (no CVE, CVSS N/A, no memory or cryptographic defect); tracked for time/jiff migration."
