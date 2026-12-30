@@ -213,12 +213,45 @@ jobs:
             --tag salus-iam-auth/iam-worker:ci \
             .
 
-      - name: Audit runtime OCI images for fixable CRITICAL/HIGH CVEs (Trivy)
+      - name: Smoke-test Distroless Zero-OpenSSL invariants & native salus healthcheck
+        run: |
+          set -euo pipefail
+          if docker run --rm --entrypoint /bin/sh salus-iam-auth/iam-server:ci -c 'true' >/dev/null 2>&1; then
+            echo "::error::/bin/sh must not exist inside Distroless iam-server runtime" >&2
+            exit 1
+          fi
+
+          cleanup_ci_smoke() {
+            docker logs salus-ci-distroless-smoke 2>&1 | tail -n 30 || true
+            docker rm -f salus-ci-distroless-smoke >/dev/null 2>&1 || true
+          }
+          trap cleanup_ci_smoke EXIT
+
+          docker run -d \
+            --name salus-ci-distroless-smoke \
+            -p 127.0.0.1:18460:8460 \
+            -e IAM_ENV=development \
+            -e IAM_PQC_MASTER_SEED_HEX="$(openssl rand -hex 64)" \
+            -e IAM_BOT_DEFENSE_HMAC_SECRET="$(openssl rand -hex 32)" \
+            -e IAM_BOOTSTRAP_SETUP_TOKEN="$(openssl rand -hex 32)" \
+            salus-iam-auth/iam-server:ci
+
+          curl --retry 20 --retry-delay 1 --retry-all-errors -fsS \
+            http://127.0.0.1:18460/health \
+            | jq -er '.status == "ok" and .pqc_kat_verified == true' >/dev/null
+
+          docker exec salus-ci-distroless-smoke /usr/local/bin/salus healthcheck \
+            | jq -er '.status == "ok" and .mode == "server" and .pqc_kat_verified == true' >/dev/null
+
+          trap - EXIT
+          docker rm -f salus-ci-distroless-smoke >/dev/null
+
+      - name: Audit runtime OCI images for fixable CRITICAL/HIGH/MEDIUM CVEs (Trivy)
         run: |
           set -euo pipefail
           mkdir -p "${RUNNER_TEMP}/trivy-cache"
           {
-            echo "## Salus IAM Auth — CVE Security Audit Summary"
+            echo "## Salus IAM Auth — CVE Security Audit Summary (Zero-OpenSSL Distroless)"
             echo ""
             echo "| Target | Scanner | Fail-Closed Gate | Result |"
             echo "| :--- | :--- | :--- | :--- |"
@@ -232,9 +265,9 @@ jobs:
               -v /var/run/docker.sock:/var/run/docker.sock \
               aquasec/trivy:0.77.0 image \
               --scanners vuln \
-              --severity CRITICAL,HIGH \
+              --severity CRITICAL,HIGH,MEDIUM \
               --ignore-unfixed \
               --exit-code 1 \
               "${img}"
-            echo "| \`${img}\` | Trivy \`0.77.0\` | \`CRITICAL,HIGH\` (\`--ignore-unfixed\`) | PASS |" >> "${GITHUB_STEP_SUMMARY}"
+            echo "| \`${img}\` | Trivy \`0.77.0\` | \`CRITICAL,HIGH,MEDIUM\` (\`--ignore-unfixed\`) | PASS |" >> "${GITHUB_STEP_SUMMARY}"
           done

@@ -186,16 +186,7 @@ services:
       sovereign-iam-db:
         condition: service_healthy
     healthcheck:
-      test:
-        - CMD-SHELL
-        - >-
-          if [ "$${IAM_TLS_ENABLED:-false}" = "true" ]; then
-            resp="$$(curl -fsS --max-time 3 --cacert "$${IAM_TLS_CA_CERT:-/etc/ssl/certs/ca-certificates.crt}" --resolve "$${IAM_TLS_HEALTH_SNI:-localhost}:8460:127.0.0.1" "https://$${IAM_TLS_HEALTH_SNI:-localhost}:8460/health")";
-          else
-            resp="$$(curl -fsS --max-time 3 http://127.0.0.1:8460/health)";
-          fi
-          && printf '%s' "$$resp" | grep -Eq '"pqc_kat_verified"[[:space:]]*:[[:space:]]*true'
-          && printf '%s' "$$resp" | grep -Eq '"status"[[:space:]]*:[[:space:]]*"ok"'
+      test: ["CMD", "/usr/local/bin/salus", "healthcheck"]
       interval: 15s
       timeout: 5s
       retries: 3
@@ -273,18 +264,7 @@ services:
       sovereign-iam-db:
         condition: service_healthy
     healthcheck:
-      test:
-        - CMD-SHELL
-        - >-
-          port="$${IAM_WORKER_HEALTH_PORT:-8462}";
-          port_hex="$$(printf '%04X' "$$port")";
-          if grep -iqs ":$${port_hex} 0A" /proc/net/tcp /proc/net/tcp6 2>/dev/null; then
-            resp="$$(curl -fsS --max-time 3 "http://127.0.0.1:$${port}/health")"
-            && printf '%s' "$$resp" | grep -Eq '"pqc_kat_verified"[[:space:]]*:[[:space:]]*true';
-          else
-            grep -aqs '/usr/local/bin/[i]am-worker' /proc/[0-9]*/cmdline
-            && ! grep -qs '^State:[[:space:]]*[ZT]' /proc/[0-9]*/status;
-          fi
+      test: ["CMD", "/usr/local/bin/salus", "healthcheck", "--worker"]
       interval: 15s
       timeout: 5s
       retries: 3

@@ -19,9 +19,9 @@ Build multi-stage:
 
 1. Builder `rust:1.100.1-slim-bookworm` compila `iam-server` e `iam-worker` com `CARGO_LOCKED=1` quando `Cargo.lock` existe.
 2. Flags ELF: Full RELRO, `BIND_NOW`, stack não executável. O build falha se `readelf` não confirmar.
-3. Runtime `debian:bookworm-20261218-slim` aplica `apt-get dist-upgrade -y` e instala `ca-certificates`, `curl` e `tini`. O build falha se `psql` ou `gcc` existirem na imagem.
+3. Rootfs Distroless (`FROM scratch`) montado a partir de `debian:bookworm-20261218-slim` com `apt-get dist-upgrade -y`: copia apenas `glibc`/`NSS`, `libgcc-s1`, `ca-certificates.crt`, `tini-static` e metadados SBOM em `/var/lib/dpkg/status.d/`. O build falha se `/bin/sh`, `curl`, `libssl`/`libcrypto`, `psql` ou `gcc` existirem no runtime.
 4. Remove bits SUID/SGID. Cria usuário `sovereign` UID `10001`, home `/nonexistent`, shell `nologin`.
-5. `iam-server` copia migrations para `/app/migrations` e marca o diretório sem escrita.
+5. `iam-server` e `iam-worker` embarcam `/usr/local/bin/salus` para executar healthchecks nativos PQC (`salus healthcheck` e `salus healthcheck --worker`, sem `curl` nem OpenSSL); `iam-server` copia migrations somente leitura para `/app/migrations`.
 6. `ENTRYPOINT` é `tini` + o binário. `USER 10001:10001`.
 
 ```bash
@@ -29,7 +29,7 @@ docker build --target iam-server -t salus-iam-auth/iam-server:1.1.0 .
 docker build --target iam-worker -t salus-iam-auth/iam-worker:1.1.0 .
 ```
 
-Healthcheck da imagem `iam-server` consulta `/health` em HTTP ou HTTPS conforme `IAM_TLS_ENABLED` e exige `pqc_kat_verified`. Healthcheck da imagem `iam-worker` tenta `/health` na porta interna; se a porta não escuta, cai para presença do processo.
+Healthcheck da imagem `iam-server` executa `/usr/local/bin/salus healthcheck` (Rust + `rustls`/`aws-lc-rs` `X25519MLKEM768`, zero OpenSSL), validando `/health` em HTTP ou HTTPS conforme `IAM_TLS_ENABLED` e exigindo `pqc_kat_verified: true`. Healthcheck da imagem `iam-worker` executa `/usr/local/bin/salus healthcheck --worker`, consultando `/health` na porta interna ou verificando processo ativo não-zumbi em `/proc`.
 
 ## O que o Compose aplica
 
@@ -91,12 +91,12 @@ MIN_AVAILABLE_RAM_MIB=512 MIN_ZEROSWAP_TOTAL_RAM_MIB=1024 \
 docker compose ps
 docker inspect sovereign_iam_server --format '{{.Config.User}} {{.HostConfig.ReadonlyRootfs}} {{.HostConfig.CapDrop}}'
 docker inspect sovereign_iam_worker --format '{{.Config.User}} {{.HostConfig.ReadonlyRootfs}}'
-id  # no host; o container deve reportar uid 10001
-docker compose exec iam-server id
+docker compose exec iam-server /usr/local/bin/salus healthcheck
+docker compose exec iam-worker /usr/local/bin/salus healthcheck --worker
 curl -fsS http://127.0.0.1:8460/health | jq '{status, pqc_kat_verified}'
 ```
 
-`docker compose exec iam-server id` deve mostrar `uid=10001(sovereign)`. Tentativa de escrever fora de `/tmp` no rootfs somente leitura falha.
+`docker inspect` deve confirmar `10001:10001` e `ReadonlyRootfs=true`, e o runtime Distroless não possui `/bin/sh`, `curl` nem OpenSSL.
 
 ## O que este guia não cobre
 
