@@ -39,6 +39,15 @@ pub struct TokenExchangeOpts {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HealthcheckOpts {
+    pub worker: bool,
+    pub url: Option<String>,
+    pub ca_cert: Option<PathBuf>,
+    pub sni: Option<String>,
+    pub timeout_secs: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SalusCommand {
     Help,
     Version,
@@ -66,6 +75,7 @@ pub enum SalusCommand {
     KatBench {
         iterations: usize,
     },
+    Healthcheck(HealthcheckOpts),
 }
 
 #[must_use]
@@ -78,6 +88,7 @@ Usage:\n  \
   salus token exchange --issuer <url/t/slug> --client-id <id> --client-secret <sec> [--audience <aud>] [--scope <s1>] [--dpop]\n  \
   salus verify token --token <jwt> --jwks-file <path> --issuer <iss> --audience <aud>\n  \
   salus verify dpop --proof <jws> --method <htm> --url <htu> [--access-token <tok>] [--jkt <jkt>]\n  \
+  salus healthcheck [--worker] [--url <http://127.0.0.1:8460>] [--ca-cert <path>] [--sni <host>]\n  \
   salus kat-bench [--iterations 200]"
 }
 
@@ -248,6 +259,25 @@ pub fn parse_cli_args(args: &[String]) -> Result<SalusCommand, CliError> {
                 None => 200,
             };
             Ok(SalusCommand::KatBench { iterations })
+        }
+        ("healthcheck" | "health", _) => {
+            let spec = "--url --ca-cert --sni --timeout-secs";
+            let Some(f) = FlagMap::parse(&args[1..], "--worker", spec)? else {
+                return Ok(SalusCommand::Help);
+            };
+            let timeout_secs = match f.opt("--timeout-secs") {
+                Some(s) => s
+                    .parse::<u64>()
+                    .map_err(|_| CliError::Usage("invalid --timeout-secs".into()))?,
+                None => 3,
+            };
+            Ok(SalusCommand::Healthcheck(HealthcheckOpts {
+                worker: f.has("--worker"),
+                url: f.opt("--url"),
+                ca_cert: f.opt("--ca-cert").map(PathBuf::from),
+                sni: f.opt("--sni"),
+                timeout_secs,
+            }))
         }
         _ => Err(CliError::Usage(format!(
             "unknown or incomplete command '{first}'"
