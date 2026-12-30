@@ -108,6 +108,7 @@ async fn f04_audit_anchors_readonly_and_f05_proxy_ip_spoofing_and_security_heade
         "https://iam.salus.internal:8460",
     );
     cfg.trust_proxy_headers = false;
+    cfg.bot_tier0_rps_limit = Some(5);
     let state = IamAppState::new_in_memory_with_config(cfg.clone()).unwrap();
     let app = build_rest_router(state.clone());
     let (tid_str, admin_cookie) = bootstrap_and_login(&app, "sec", "admin@sec.local").await;

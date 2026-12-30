@@ -119,6 +119,15 @@ build:compose-and-binaries:
     - test -f .env.example
     - docker compose --env-file .env.example config -q
 
+security:cve-audit:
+  stage: security
+  image:
+    name: aquasec/trivy:0.77.0
+    entrypoint: [""]
+    pull_policy: [if-not-present, always]
+  script:
+    - trivy fs --scanners vuln --severity CRITICAL,HIGH,MEDIUM --ignore-unfixed --exit-code 1 Cargo.lock
+
 security:zero-secrets-and-advisories:
   stage: security
   image:

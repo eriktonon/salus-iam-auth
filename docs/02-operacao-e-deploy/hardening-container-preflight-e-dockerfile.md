@@ -19,7 +19,7 @@ Build multi-stage:
 
 1. Builder `rust:1.100.1-slim-bookworm` compila `iam-server` e `iam-worker` com `CARGO_LOCKED=1` quando `Cargo.lock` existe.
 2. Flags ELF: Full RELRO, `BIND_NOW`, stack não executável. O build falha se `readelf` não confirmar.
-3. Runtime `debian:bookworm-20261123-slim` instala `ca-certificates`, `curl` e `tini`. O build falha se `psql` ou `gcc` existirem na imagem.
+3. Runtime `debian:bookworm-20261218-slim` aplica `apt-get dist-upgrade -y` e instala `ca-certificates`, `curl` e `tini`. O build falha se `psql` ou `gcc` existirem na imagem.
 4. Remove bits SUID/SGID. Cria usuário `sovereign` UID `10001`, home `/nonexistent`, shell `nologin`.
 5. `iam-server` copia migrations para `/app/migrations` e marca o diretório sem escrita.
 6. `ENTRYPOINT` é `tini` + o binário. `USER 10001:10001`.

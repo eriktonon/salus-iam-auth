@@ -62,8 +62,8 @@ tonic = { version = "0.13", default-features = false, features = ["codegen", "pr
 prost = "0.13"
 async-trait = "0.1.92"
 
-# Database (PostgreSQL 16 + SQLx 0.8 + PQC TLS via aws-lc-rs)
-sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio", "tls-rustls-aws-lc-rs", "postgres", "uuid", "chrono", "json", "migrate", "macros", "derive"] }
+# Database (PostgreSQL 16 + SQLx 0.9 + PQC TLS via aws-lc-rs)
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-aws-lc-rs", "postgres", "uuid", "chrono", "json", "migrate", "macros", "derive"] }
 
 # TLS & HTTP Guard (rustls >= 0.23.46 + aws-lc-rs, prefer-post-quantum X25519MLKEM768, zero OpenSSL)
 rustls = { version = ">=0.23.46, <0.24", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "logging"] }
@@ -113,6 +113,9 @@ opt-level = 3
 opt-level = 3
 
 [profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
 opt-level = 3
 
 [profile.release]

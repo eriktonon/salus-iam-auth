@@ -12,7 +12,7 @@
 # =============================================================================
 
 ARG RUST_BUILDER_IMAGE=rust:1.100.1-slim-bookworm
-ARG RUNTIME_BASE_IMAGE=debian:bookworm-20261123-slim
+ARG RUNTIME_BASE_IMAGE=debian:bookworm-20261218-slim
 
 # -----------------------------------------------------------------------------
 # Stage 1: Hardened Native Rust 2024 Builder (aws-lc-rs + tonic/prost, 0 OpenSSL)
@@ -90,6 +90,7 @@ FROM ${RUNTIME_BASE_IMAGE} AS runtime-base
 
 RUN export DEBIAN_FRONTEND=noninteractive \
     && apt-get update \
+    && apt-get dist-upgrade -y \
     && apt-get install -y --no-install-recommends \
         ca-certificates \
         curl \
