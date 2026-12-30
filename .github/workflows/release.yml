@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing semver tag to build, publish to GHCR, and attach assets to (e.g. v1.2.1)"
+        description: "Existing semver tag to build multi-arch, publish to GHCR, and attach assets to (e.g. v1.2.1)"
         required: true
         type: string
 
@@ -23,10 +23,22 @@ env:
   BUILDX_NO_DEFAULT_ATTESTATIONS: "1"
 
 jobs:
-  publish-release:
-    name: Build PQC OCI Images, Push GHCR & Upload Release Assets
-    runs-on: ubuntu-latest
+  build-arch:
+    name: Build & Smoke-Test PQC (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            platform: linux/amd64
+            arch_tag: amd64
+            bundle_arch: x86_64
+          - runner: ubuntu-24.04-arm
+            platform: linux/arm64
+            arch_tag: arm64
+            bundle_arch: arm64
     steps:
       - name: Checkout release tag
         uses: actions/checkout@v4
@@ -63,54 +75,30 @@ jobs:
             exit 1
           fi
 
-          IS_PRERELEASE="false"
-          case "${VERSION}" in
-            *-*) IS_PRERELEASE="true" ;;
-          esac
-
           OWNER_LC="$(printf '%s' "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
           SERVER_REPO="ghcr.io/${OWNER_LC}/salus-iam-auth"
           WORKER_REPO="ghcr.io/${OWNER_LC}/salus-iam-worker"
-          MINOR_SERIES="$(printf '%s' "${VERSION}" | cut -d. -f1-2)"
 
           {
             echo "TAG_NAME=${TAG_NAME}"
             echo "VERSION=${VERSION}"
-            echo "IS_PRERELEASE=${IS_PRERELEASE}"
             echo "SERVER_REPO=${SERVER_REPO}"
             echo "WORKER_REPO=${WORKER_REPO}"
-            echo "MINOR_SERIES=${MINOR_SERIES}"
+            echo "SERVER_ARCH_IMAGE=${SERVER_REPO}:${VERSION}-${{ matrix.arch_tag }}"
+            echo "WORKER_ARCH_IMAGE=${WORKER_REPO}:${VERSION}-${{ matrix.arch_tag }}"
           } >> "${GITHUB_ENV}"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Build production multi-stage OCI images (iam-server & iam-worker)
+      - name: Build native ${{ matrix.platform }} multi-stage OCI images (iam-server & iam-worker)
         run: |
           set -euo pipefail
           BUILD_DATE_UTC="$(date -u +%Y-%m-%d)"
 
-          SERVER_TAGS=(
-            -t "${SERVER_REPO}:${VERSION}"
-            -t "${SERVER_REPO}:v${VERSION}"
-          )
-          WORKER_TAGS=(
-            -t "${WORKER_REPO}:${VERSION}"
-            -t "${WORKER_REPO}:v${VERSION}"
-          )
-          if [ "${IS_PRERELEASE}" = "false" ]; then
-            SERVER_TAGS+=(
-              -t "${SERVER_REPO}:${MINOR_SERIES}"
-              -t "${SERVER_REPO}:latest"
-            )
-            WORKER_TAGS+=(
-              -t "${WORKER_REPO}:${MINOR_SERIES}"
-              -t "${WORKER_REPO}:latest"
-            )
-          fi
-
           docker buildx build \
             --load \
+            --platform "${{ matrix.platform }}" \
             --provenance=false \
             --sbom=false \
             --target iam-server \
@@ -119,11 +107,12 @@ jobs:
             --build-arg BUILD_DATE="${BUILD_DATE_UTC}" \
             --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
             --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
-            "${SERVER_TAGS[@]}" \
+            -t "${SERVER_ARCH_IMAGE}" \
             .
 
           docker buildx build \
             --load \
+            --platform "${{ matrix.platform }}" \
             --provenance=false \
             --sbom=false \
             --target iam-worker \
@@ -132,20 +121,20 @@ jobs:
             --build-arg BUILD_DATE="${BUILD_DATE_UTC}" \
             --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
             --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
-            "${WORKER_TAGS[@]}" \
+            -t "${WORKER_ARCH_IMAGE}" \
             .
 
-      - name: Smoke-test production OCI containers (NIST KATs, /health, /docs & salus CLI)
+      - name: Smoke-test native ${{ matrix.platform }} PQC containers (NIST KATs, /health, /docs & salus CLI)
         run: |
           set -euo pipefail
-          CLI_VER_OUT="$(docker run --rm --entrypoint /usr/local/bin/salus "${SERVER_REPO}:${VERSION}" --version)"
+          CLI_VER_OUT="$(docker run --rm --entrypoint /usr/local/bin/salus "${SERVER_ARCH_IMAGE}" --version)"
           test "${CLI_VER_OUT}" = "salus ${VERSION}"
 
-          docker run --rm --entrypoint /usr/local/bin/salus "${SERVER_REPO}:${VERSION}" \
+          docker run --rm --entrypoint /usr/local/bin/salus "${SERVER_ARCH_IMAGE}" \
             kat-bench --iterations 10 \
             | jq -er '.kat_verified == true' >/dev/null
 
-          docker run --rm --entrypoint /bin/sh "${WORKER_REPO}:${VERSION}" -ceu \
+          docker run --rm --entrypoint /bin/sh "${WORKER_ARCH_IMAGE}" -ceu \
             'test -x /usr/local/bin/iam-worker'
 
           cleanup_smoke() {
@@ -164,7 +153,7 @@ jobs:
             -e IAM_PQC_MASTER_SEED_HEX="${SMOKE_SEED}" \
             -e IAM_BOT_DEFENSE_HMAC_SECRET="${SMOKE_HMAC}" \
             -e IAM_BOOTSTRAP_SETUP_TOKEN="${SMOKE_SETUP}" \
-            "${SERVER_REPO}:${VERSION}"
+            "${SERVER_ARCH_IMAGE}"
 
           curl --retry 20 --retry-delay 1 --retry-all-errors -fsS \
             http://127.0.0.1:18460/health \
@@ -176,19 +165,19 @@ jobs:
           trap - EXIT
           docker rm -f salus-release-smoke >/dev/null
 
-      - name: Package standalone Linux x86_64 bundle, salus CLI & SHA256SUMS
+      - name: Stage standalone Linux ${{ matrix.bundle_arch }} bundle & salus CLI
         run: |
           set -euo pipefail
-          STAGE_NAME="salus-iam-auth-${VERSION}-linux-x86_64"
+          STAGE_NAME="salus-iam-auth-${VERSION}-linux-${{ matrix.bundle_arch }}"
           rm -rf dist/stage dist/stage-bin dist/assets
           mkdir -p "dist/stage/${STAGE_NAME}/bin" "dist/stage/${STAGE_NAME}/docs" dist/stage-bin dist/assets
 
-          SERVER_CID="$(docker create "${SERVER_REPO}:${VERSION}")"
+          SERVER_CID="$(docker create "${SERVER_ARCH_IMAGE}")"
           docker cp "${SERVER_CID}:/usr/local/bin/iam-server" dist/stage-bin/iam-server
           docker cp "${SERVER_CID}:/usr/local/bin/salus" dist/stage-bin/salus
           docker rm -f "${SERVER_CID}" >/dev/null
 
-          WORKER_CID="$(docker create "${WORKER_REPO}:${VERSION}")"
+          WORKER_CID="$(docker create "${WORKER_ARCH_IMAGE}")"
           docker cp "${WORKER_CID}:/usr/local/bin/iam-worker" dist/stage-bin/iam-worker
           docker rm -f "${WORKER_CID}" >/dev/null
 
@@ -201,22 +190,113 @@ jobs:
           cp -a docs/contracts "dist/stage/${STAGE_NAME}/docs/"
 
           tar -C dist/stage -czf "dist/assets/${STAGE_NAME}.tar.gz" "${STAGE_NAME}"
-          install -m 0755 dist/stage-bin/salus "dist/assets/salus-${VERSION}"
+          install -m 0755 dist/stage-bin/salus "dist/assets/salus-${VERSION}-linux-${{ matrix.bundle_arch }}"
+          if [ "${{ matrix.arch_tag }}" = "amd64" ]; then
+            install -m 0755 dist/stage-bin/salus "dist/assets/salus-${VERSION}"
+          fi
+          ls -lh dist/assets
 
-          (
-            cd dist/assets
-            sha256sum \
-              "${STAGE_NAME}.tar.gz" \
-              "salus-${VERSION}" > SHA256SUMS
-            sha256sum -c SHA256SUMS
-            ls -lh
-          )
+      - name: Upload staged ${{ matrix.arch_tag }} artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: salus-assets-${{ matrix.arch_tag }}
+          path: dist/assets/*
+          if-no-files-found: error
 
-      - name: Attach release assets to GitHub Release
+      - name: Push per-arch OCI images to GHCR
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' "${GITHUB_TOKEN}" | docker login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
+          docker push "${SERVER_ARCH_IMAGE}"
+          docker push "${WORKER_ARCH_IMAGE}"
+
+  publish-release:
+    name: Publish Multi-Arch GHCR Manifests & Release Assets
+    needs: build-arch
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Compute release coordinates
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          TAG_NAME="${INPUT_TAG:-${GITHUB_REF_NAME}}"
+          VERSION="${TAG_NAME#v}"
+          IS_PRERELEASE="false"
+          case "${VERSION}" in
+            *-*) IS_PRERELEASE="true" ;;
+          esac
+          OWNER_LC="$(printf '%s' "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
+          SERVER_REPO="ghcr.io/${OWNER_LC}/salus-iam-auth"
+          WORKER_REPO="ghcr.io/${OWNER_LC}/salus-iam-worker"
+          MINOR_SERIES="$(printf '%s' "${VERSION}" | cut -d. -f1-2)"
+          {
+            echo "TAG_NAME=${TAG_NAME}"
+            echo "VERSION=${VERSION}"
+            echo "IS_PRERELEASE=${IS_PRERELEASE}"
+            echo "SERVER_REPO=${SERVER_REPO}"
+            echo "WORKER_REPO=${WORKER_REPO}"
+            echo "MINOR_SERIES=${MINOR_SERIES}"
+          } >> "${GITHUB_ENV}"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Create & push multi-arch OCI manifest lists (linux/amd64 + linux/arm64)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' "${GITHUB_TOKEN}" | docker login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
+          for repo in "${SERVER_REPO}" "${WORKER_REPO}"; do
+            TAG_ARGS=(
+              -t "${repo}:${VERSION}"
+              -t "${repo}:v${VERSION}"
+            )
+            if [ "${IS_PRERELEASE}" = "false" ]; then
+              TAG_ARGS+=(
+                -t "${repo}:${MINOR_SERIES}"
+                -t "${repo}:latest"
+              )
+            fi
+            docker buildx imagetools create \
+              "${TAG_ARGS[@]}" \
+              "${repo}:${VERSION}-amd64" \
+              "${repo}:${VERSION}-arm64"
+
+            INSPECT_OUT="$(docker buildx imagetools inspect "${repo}:${VERSION}")"
+            printf '%s\n' "${INSPECT_OUT}"
+            printf '%s\n' "${INSPECT_OUT}" | grep -q 'linux/amd64'
+            printf '%s\n' "${INSPECT_OUT}" | grep -q 'linux/arm64'
+          done
+
+      - name: Download all architecture artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: salus-assets-*
+          path: dist/assets
+          merge-multiple: true
+
+      - name: Generate unified SHA256SUMS and attach to GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          (
+            cd dist/assets
+            rm -f SHA256SUMS
+            ls -1 | sort | xargs sha256sum > SHA256SUMS
+            sha256sum -c SHA256SUMS
+            ls -lh
+          )
           if gh release view "${TAG_NAME}" >/dev/null 2>&1; then
             gh release upload "${TAG_NAME}" dist/assets/* --clobber
           else
@@ -228,18 +308,3 @@ jobs:
             fi
             gh release create "${TAG_NAME}" dist/assets/* "${CREATE_ARGS[@]}"
           fi
-
-      - name: Push OCI image tags to GitHub Container Registry (GHCR)
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          printf '%s\n' "${GITHUB_TOKEN}" | docker login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
-          for repo in "${SERVER_REPO}" "${WORKER_REPO}"; do
-            docker push "${repo}:${VERSION}"
-            docker push "${repo}:v${VERSION}"
-            if [ "${IS_PRERELEASE}" = "false" ]; then
-              docker push "${repo}:${MINOR_SERIES}"
-              docker push "${repo}:latest"
-            fi
-          done

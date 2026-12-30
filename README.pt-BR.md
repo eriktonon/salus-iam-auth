@@ -22,9 +22,9 @@ O arquivo `docker-compose.quickstart.yml` usa o `LocalSealedVaultAdapter` (arqui
 git clone https://github.com/eriktonon/salus-iam-auth.git
 cd salus-iam-auth
 
-# Gera um .env 0600 com segredos CSPRNG e sobe PostgreSQL 16 + iam-server + iam-worker
+# Gera um .env 0600 e sobe PostgreSQL 16 + imagens multi-arch do GHCR (use --build para compilar localmente)
 salus quickstart init
-docker compose -f docker-compose.quickstart.yml up -d --build
+docker compose -f docker-compose.quickstart.yml up -d
 
 curl -fsS http://127.0.0.1:8460/health | jq '{status, version, pqc_kat_verified}'
 ```
@@ -167,7 +167,7 @@ cp .env.example .env
 # Preencha segredos de 256 / 512 bits em .env (chmod 0600), valide e suba:
 ./deploy/preflight-check.sh
 docker compose config -q
-docker compose up -d --build
+docker compose up -d
 
 # Backup PostgreSQL 16 assinado por SHA-256 e conferência não destrutiva de restore:
 DATABASE_URL="postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@127.0.0.1:8469/${POSTGRES_DB}?sslmode=prefer" \

@@ -22,9 +22,9 @@ Internal workspace crates keep the `sovereign-iam` runtime prefix (`iam-server` 
 git clone https://github.com/eriktonon/salus-iam-auth.git
 cd salus-iam-auth
 
-# Generate a 0600 .env with fresh CSPRNG secrets and start PostgreSQL 16 + iam-server + iam-worker
+# Generate a 0600 .env and start PostgreSQL 16 + pre-built multi-arch GHCR containers (pass --build to compile locally)
 salus quickstart init
-docker compose -f docker-compose.quickstart.yml up -d --build
+docker compose -f docker-compose.quickstart.yml up -d
 
 curl -fsS http://127.0.0.1:8460/health | jq '{status, version, pqc_kat_verified}'
 ```
@@ -167,7 +167,7 @@ cp .env.example .env
 # Populate 256-bit / 512-bit secrets in .env (chmod 0600), then validate and start:
 ./deploy/preflight-check.sh
 docker compose config -q
-docker compose up -d --build
+docker compose up -d
 
 # Verified PostgreSQL 16 backup and non-destructive restore check:
 DATABASE_URL="postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@127.0.0.1:8469/${POSTGRES_DB}?sslmode=prefer" \
