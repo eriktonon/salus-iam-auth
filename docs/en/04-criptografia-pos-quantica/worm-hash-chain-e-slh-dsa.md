@@ -33,13 +33,14 @@ curl -fsS http://127.0.0.1:8462/metrics | grep iam_worm_anchors_sealed_total
 docker compose logs --tail=100 iam-worker
 ```
 
-## S3 Object Lock
+## S3 Object Lock and TLS RFC 5424 Syslog (`v1.3.0`)
 
-`.env.example` and `docker-compose.yml` define `IAM_WORM_S3_ENDPOINT` and `IAM_WORM_BUCKET`. No `.rs` file reads those variables. S3 Object Lock export is on the [roadmap](../02-operacao-e-deploy/roadmap-limites-e-features.md).
+In `v1.3.0`, `bins/iam-worker/src/worm_replicator.rs` streams every `audit.worm_anchors` receipt idempotently to two independent external sinks, persisting per-`(sink_kind, tenant_id)` watermarks in `audit.worm_replication_checkpoints`:
 
-Do not configure a bucket and assume the worker replicates anchors there. The source of truth in this release is PostgreSQL (`audit.worm_anchors`).
+- **S3 Object Lock (`AWS4-HMAC-SHA256`):** Enabled when `IAM_WORM_S3_ENDPOINT`, `IAM_WORM_BUCKET`, `IAM_WORM_S3_ACCESS_KEY`, and `IAM_WORM_S3_SECRET_KEY` are configured. Issues `PUT /{bucket}/worm-anchors/{tenant_id}/seq-{last_seq:012}-{anchor_id}.json` with `x-amz-object-lock-mode` (`COMPLIANCE` default or `GOVERNANCE` via `IAM_WORM_OBJECT_LOCK_MODE`), `x-amz-object-lock-retain-until-date` (`IAM_WORM_RETENTION_DAYS`, default `365`), `x-amz-checksum-sha256` (Base64), and `x-amz-content-sha256` (Hex).
+- **TLS 1.3 / TCP RFC 5424 Syslog (`RFC 6587`):** Enabled when `IAM_WAZUH_SYSLOG_ENDPOINT` targets `tls://host:6514` (with optional `IAM_WAZUH_SYSLOG_CA_CERT_PATH` over `rustls` `X25519MLKEM768`) or `tcp://host:1514`, emitting `<134>1 ... WORM_ANCHOR [salusWorm@49300 ...]` with octet-counted framing.
 
-The SRE runbook still mentions the bucket in playbooks. For operations, this guide and the roadmap win.
+Transient network or HTTP `5xx` errors trigger exponential backoff (`IAM_WORM_RETRY_BASE_MS`) without losing the cursor or stalling local PostgreSQL WORM sealing. Full recipe: [docs/en/ha-pgbouncer-worm-s3-guide.md](../ha-pgbouncer-worm-s3-guide.md).
 
 ## Chain
 
