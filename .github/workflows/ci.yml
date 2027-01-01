@@ -140,7 +140,7 @@ jobs:
           for man, base in [('docs/manifest.json','docs'), ('docs/en/manifest.json','docs/en')]:
               data = json.loads((root/man).read_text())
               arts = data['articles']
-              assert data.get('version') == '1.2.1', man
+              assert data.get('version') == '1.3.0', man
               assert len(arts) == 32, (man, len(arts))
               for art in arts:
                   path = root/base/art['file']
@@ -215,7 +215,7 @@ jobs:
           docker build \
             --file Dockerfile \
             --target iam-server \
-            --build-arg VERSION=1.2.1 \
+            --build-arg VERSION=1.3.0 \
             --build-arg VCS_REF="${GITHUB_SHA}" \
             --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
             --tag salus-iam-auth/iam-server:ci \
@@ -226,7 +226,7 @@ jobs:
           docker build \
             --file Dockerfile \
             --target iam-worker \
-            --build-arg VERSION=1.2.1 \
+            --build-arg VERSION=1.3.0 \
             --build-arg VCS_REF="${GITHUB_SHA}" \
             --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
             --tag salus-iam-auth/iam-worker:ci \

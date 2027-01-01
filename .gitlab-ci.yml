@@ -81,7 +81,7 @@ validate:docs-integrity:
       for man, base in [('docs/manifest.json','docs'), ('docs/en/manifest.json','docs/en')]:
           data = json.loads((root/man).read_text())
           arts = data['articles']
-          assert data.get('version') == '1.2.1', man
+          assert data.get('version') == '1.3.0', man
           assert len(arts) == 32, (man, len(arts))
           for art in arts:
               path = root/base/art['file']

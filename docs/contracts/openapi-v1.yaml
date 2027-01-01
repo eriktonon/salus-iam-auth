@@ -1,16 +1,16 @@
 openapi: 3.1.0
 info:
   title: Salus IAM Auth — Multi-Tenant PQC Identity, IdP Federation & Zanzibar AuthZ API
-  version: 1.2.1
+  version: 1.3.0
   summary: >-
-    OpenAPI 3.1 contract for Salus IAM Auth v1.2.1 (Auth 2027 Post-Quantum Reference + Client Lifecycle, Audience Allowlists & Declarative Consumer Bootstrap, runtime sovereign-iam)
+    OpenAPI 3.1 contract for Salus IAM Auth v1.3.0 (Auth 2027 Post-Quantum Reference + Kubernetes HA, PgBouncer, WORM S3 Object Lock & Online Seed Rotation, runtime sovereign-iam)
     covering Build-to-Manage health probes, NIST FIPS 203/204/205 + CFRG X-Wing + NIST SP 800-227 MAL-BIND
     posture & CycloneDX 1.6 CBOM, RFC 10073 non-separable composite JWS (MLDSA65-Ed25519-SHA512), RFC 9964 AKP
     and RFC 9864 Ed25519 JWKS, RFC 9449 Post-Quantum DPoP (< 8,192 B HTTP header budget), Zero-CDN WCAG 2.1 AA
     Hosted Login & OIDC Consent UI, 3-Tier BotDefensePort, Upstream Federation Broker & SCIM 2.0 Atomic Offboarding,
     Hybrid RBAC + Zanzibar ReBAC + ABAC AuthZ Engine, and SLH-DSA WORM Audit Anchors.
   description: >-
-    Clean-Room Standalone Modular Monolith in Rust 2024 + PostgreSQL 16 (:8469, 7 isolated schemas, V1..V10).
+    Clean-Room Standalone Modular Monolith in Rust 2024 + PostgreSQL 16 (:8469, 7 isolated schemas, V1..V11).
     All HTTP endpoints listen on :8460 over TLS 1.3 X25519MLKEM768 (rustls >= 0.23.46 + aws-lc-rs).
     Classical Ed25519 / X25519 primitives enforce dalek 3.0.0 (RUSTSEC-2026-0620) and ML-DSA-65 enforces
     fips204 >= 0.5.2 (RUSTSEC-2026-0707). Browser sessions use 256-bit opaque Phantom cookies (~135 B)

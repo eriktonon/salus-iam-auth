@@ -1,6 +1,6 @@
 **Idioma:** Português (Brasil) | [English](README.md)
 
-# Salus IAM Auth: Servidor IAM Pós-Quântico OAuth 2.1 / OIDC e Motor Zanzibar em Rust (`v1.2.1`)
+# Salus IAM Auth: Servidor IAM Pós-Quântico OAuth 2.1 / OIDC e Motor Zanzibar em Rust (`v1.3.0`)
 
 [![CI](https://github.com/eriktonon/salus-iam-auth/actions/workflows/ci.yml/badge.svg)](https://github.com/eriktonon/salus-iam-auth/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/eriktonon/salus-iam-auth)](https://github.com/eriktonon/salus-iam-auth/releases/latest)
@@ -13,15 +13,15 @@ As crates internas preservam os nomes de runtime `sovereign-iam` (`iam-server` n
 
 | Stack de Identidade / AuthZ | Runtime e Imagem Base | Zanzibar ReBAC Embutido | PQC NIST FIPS 203/204/205 | Quando Outra Solução Atende Melhor |
 | :--- | :--- | :--- | :--- | :--- |
-| **Salus IAM Auth (`v1.2.1`)** | Rust 2024 (`56 MiB` Distroless Zero-OpenSSL) | Nativo (`:8461` gRPC + REST + Zookie) | Nativo (`X-Wing`, `ML-DSA-65`, `RFC 10073`, WORM `SLH-DSA`, TLS `X25519MLKEM768`) | Federação SAML 2.0 XML legada ou bind LDAP direto (não suportados) |
+| **Salus IAM Auth (`v1.3.0`)** | Rust 2024 (`56 MiB` Distroless Zero-OpenSSL) | Nativo (`:8461` gRPC + REST + Zookie) | Nativo (`X-Wing`, `ML-DSA-65`, `RFC 10073`, WORM `SLH-DSA`, TLS `X25519MLKEM768`) | Federação SAML 2.0 XML legada ou bind LDAP direto (não suportados) |
 | **Keycloak** | Java / Quarkus (`512 MiB+` heap JVM) | Não (RBAC / políticas UMA) | Clássica RSA / ECDSA / Ed25519 | SAML 2.0 legado, sincronização Kerberos/LDAP e SPIs Java |
 | **Ory Hydra + Keto** | Go (daemons separados para OAuth2 e Zanzibar) | Deploy separado do Keto | JOSE / JWK clássica | Times que já operam a malha separada Hydra + Kratos + Keto |
 
 | Propriedade | Detalhes |
 |---|---|
-| Versão / Licença | `1.2.1` / [Apache-2.0](LICENSE) |
+| Versão / Licença | `1.3.0` / [Apache-2.0](LICENSE) |
 | Workspace Rust | Rust `1.88+` (`edition = "2024"`), 16 crates/binários, `#![deny(unsafe_code, clippy::unwrap_used, clippy::expect_used, clippy::panic)]` |
-| Banco de Dados | PostgreSQL `16` (`:8469`, 7 schemas isolados, 27 tabelas em `migrations/V1..V10`, zero FKs entre schemas) |
+| Banco de Dados | PostgreSQL `16` (`:8469`, 7 schemas isolados, 29 tabelas em `migrations/V1..V11`, compatível com PgBouncer transacional, zero FKs entre schemas) |
 | Criptografia Pós-Quântica | FIPS 203 `ML-KEM-768/1024` + CFRG `X-Wing` (envelope `MAL-BIND` v2), FIPS 204 `ML-DSA-65` (`fips204 0.5.2`) + RFC 10073 (`MLDSA65-Ed25519-SHA512`) + RFC 9964 `AKP`, FIPS 205 `SLH-DSA-SHAKE-128f`, TLS 1.3 `X25519MLKEM768` (`rustls` + `aws-lc-rs`, zero OpenSSL) |
 | Clássica e AuthN | `ed25519-dalek 3.0` (RFC 9864 `Ed25519`), `x25519-dalek 3.0`, RFC 9449 DPoP (teto `< 8.192 B`), Passkeys WebAuthn (`COSE -8` e `COSE -49`), `Argon2id` (`64 MiB` / semáforo de 8 slots) |
 
@@ -96,7 +96,7 @@ Por isso o formato varia conforme o canal físico:
 
 Antes de abrir portas TCP, `iam-server` e `iam-worker` executam autotestes determinísticos (`verify_nist_kats()`) contra digests `SHA3-256` fixos e abortam o boot em qualquer divergência. Client apps validam `allowed_audiences` em `client_credentials` e RFC 8693 `token-exchange` (`400 invalid_target`), com suporte a rotação imediata de segredo (`:rotate-secret`) e revogação lógica (`DELETE /apps/{client_id}`).
 
-Na federação com IdPs externos (OIDC/LDAPS), a garantia criptográfica do login inicial permanece limitada às chaves clássicas (`RS256`/`ES256`) do provedor upstream. Redirect federado no browser (`idp_hint`) e SPA administrativa seguem no roadmap (junto de exportação S3 WORM `IAM_WORM_S3_*`, HTTP/3 e adaptador PKCS#11 HSM); veja [Roadmap e Limites](docs/02-operacao-e-deploy/roadmap-limites-e-features.md).
+Na federação com IdPs externos (OIDC/LDAPS), a garantia criptográfica do login inicial permanece limitada às chaves clássicas (`RS256`/`ES256`) do provedor upstream. Alta disponibilidade multi-réplica em Kubernetes (`k8s/`, `PodSecurity: restricted`, PgBouncer transacional e rate-limit distribuído em PostgreSQL), replicação automática WORM S3 Object Lock `SLH-DSA-SHAKE-128f` + Syslog RFC 5424 sobre TLS 1.3 e rotação online sem downtime da Master Seed raiz (`salus keys rewrap-master`) estão entregues na `v1.3.0` ([Guia HA, PgBouncer e WORM S3](docs/ha-pgbouncer-worm-s3-guide.md)). Redirect federado no browser (`idp_hint`), SPA administrativa, HTTP/3 e adaptador PKCS#11 HSM seguem no roadmap; veja [Roadmap e Limites](docs/02-operacao-e-deploy/roadmap-limites-e-features.md).
 
 ## Arquitetura e Crates do Workspace
 
@@ -122,7 +122,7 @@ flowchart TB
     SRV --> BoundedContexts
     WRK --> BoundedContexts
     BoundedContexts --> Kernel
-    BoundedContexts --> PG["PostgreSQL 16 (:8469 · 7 Schemas Isolados / 27 Tabelas / V1..V10)"]
+    BoundedContexts --> PG["PostgreSQL 16 (:8469 · 7 Schemas Isolados / 29 Tabelas / V1..V11)"]
     Kernel --> VLT["LocalSealedVault (0600) ou Vault / OpenBao HTTP KV v2"]
 ```
 

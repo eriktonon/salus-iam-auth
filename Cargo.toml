@@ -20,7 +20,7 @@ members = [
 ]
 
 [workspace.package]
-version = "1.2.1"
+version = "1.3.0"
 edition = "2024"
 rust-version = "1.88"
 license = "Apache-2.0"
@@ -37,13 +37,13 @@ panic = "deny"
 
 [workspace.dependencies]
 # Internal workspace crates
-kernel-types = { version = "1.2.1", path = "crates/kernel-types" }
-kernel-pqc = { version = "1.2.1", path = "crates/kernel-pqc" }
-kernel-http-guard = { version = "1.2.1", path = "crates/kernel-http-guard" }
-kernel-vault = { version = "1.2.1", path = "crates/kernel-vault" }
-kernel-outbox = { version = "1.2.1", path = "crates/kernel-outbox" }
-kernel-observability = { version = "1.2.1", path = "crates/kernel-observability" }
-iam-pqc-sdk = { version = "1.2.1", path = "crates/iam-pqc-sdk" }
+kernel-types = { version = "1.3.0", path = "crates/kernel-types" }
+kernel-pqc = { version = "1.3.0", path = "crates/kernel-pqc" }
+kernel-http-guard = { version = "1.3.0", path = "crates/kernel-http-guard" }
+kernel-vault = { version = "1.3.0", path = "crates/kernel-vault" }
+kernel-outbox = { version = "1.3.0", path = "crates/kernel-outbox" }
+kernel-observability = { version = "1.3.0", path = "crates/kernel-observability" }
+iam-pqc-sdk = { version = "1.3.0", path = "crates/iam-pqc-sdk" }
 bc-tenants = { path = "crates/bc-tenants" }
 bc-bot-defense = { path = "crates/bc-bot-defense" }
 bc-authn-oidc = { path = "crates/bc-authn-oidc" }
