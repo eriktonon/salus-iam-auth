@@ -411,3 +411,16 @@ async fn worm_replicator_s3_object_lock_sigv4_503_retry_and_rfc5424_syslog_e2e()
     s3_task.abort();
     syslog_task.abort();
 }
+
+#[test]
+fn worker_pgbouncer_transaction_mode_disables_statement_cache() {
+    let url = "postgres://sovereign_iam:secret@salus-pgbouncer.salus-iam.svc.cluster.local:6432/sovereign_iam?pgbouncer=true&sslmode=disable";
+    let cfg = IamWorkerConfig::from_lookup(|k| match k {
+        "DATABASE_URL" => Some(url.to_owned()),
+        _ => None,
+    });
+    assert!(cfg.is_transaction_pool_mode());
+    assert_eq!(cfg.db_statement_cache_capacity, 0);
+    let opts = cfg.build_pg_connect_options(url).unwrap();
+    assert_eq!(opts.get_database(), Some("sovereign_iam"));
+}

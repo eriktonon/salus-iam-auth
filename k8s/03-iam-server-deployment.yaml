@@ -113,10 +113,10 @@ spec:
                 - /usr/local/bin/salus
                 - healthcheck
                 - --url
-                - http://127.0.0.1:8462/ready
+                - http://127.0.0.1:8462
             initialDelaySeconds: 3
             periodSeconds: 3
-            timeoutSeconds: 3
+            timeoutSeconds: 5
             failureThreshold: 10
           readinessProbe:
             exec:
@@ -124,10 +124,10 @@ spec:
                 - /usr/local/bin/salus
                 - healthcheck
                 - --url
-                - http://127.0.0.1:8462/ready
+                - http://127.0.0.1:8462
             initialDelaySeconds: 5
             periodSeconds: 5
-            timeoutSeconds: 3
+            timeoutSeconds: 5
             failureThreshold: 3
           livenessProbe:
             exec:
@@ -135,7 +135,7 @@ spec:
                 - /usr/local/bin/salus
                 - healthcheck
                 - --url
-                - http://127.0.0.1:8462/ready
+                - http://127.0.0.1:8462
             initialDelaySeconds: 15
             periodSeconds: 10
             timeoutSeconds: 5

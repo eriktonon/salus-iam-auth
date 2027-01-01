@@ -13,12 +13,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cfg = IamWorkerConfig::from_env();
 
     let engine = if let Some(ref db_url) = cfg.database_url {
+        let connect_opts = cfg.build_pg_connect_options(db_url)?;
         let pool = PgPoolOptions::new()
             .max_connections(cfg.db_max_conns)
             .min_connections(cfg.db_min_conns)
             .acquire_timeout(Duration::from_millis(cfg.db_acquire_timeout_ms))
             .idle_timeout(Duration::from_secs(cfg.db_idle_timeout_secs))
-            .connect(db_url)
+            .connect_with(connect_opts)
             .await?;
         IamWorkerEngine::from_postgres_with_config(&cfg, pool)?
     } else if cfg.is_production() {

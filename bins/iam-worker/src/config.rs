@@ -1,9 +1,12 @@
 use std::fmt;
+use std::str::FromStr;
 
 use kernel_pqc::{
     derive_master_seed_from_vault_token, load_pqc_master_seed, parse_pqc_master_seed_hex,
 };
 use kernel_types::KernelError;
+use sqlx::postgres::PgConnectOptions;
+use url::Url;
 use zeroize::Zeroizing;
 
 #[derive(Clone)]
@@ -12,6 +15,8 @@ pub struct IamWorkerConfig {
     pub worker_id: String,
     pub metrics_bind: String,
     pub database_url: Option<String>,
+    pub db_pool_mode: String,
+    pub db_statement_cache_capacity: usize,
     pub db_max_conns: u32,
     pub db_min_conns: u32,
     pub db_acquire_timeout_ms: u64,
@@ -44,6 +49,11 @@ impl fmt::Debug for IamWorkerConfig {
             .field("env_mode", &self.env_mode)
             .field("worker_id", &self.worker_id)
             .field("metrics_bind", &self.metrics_bind)
+            .field("db_pool_mode", &self.db_pool_mode)
+            .field(
+                "db_statement_cache_capacity",
+                &self.db_statement_cache_capacity,
+            )
             .field("worm_s3_endpoint", &self.worm_s3_endpoint)
             .field("worm_bucket", &self.worm_bucket)
             .field("worm_s3_region", &self.worm_s3_region)
@@ -70,6 +80,88 @@ fn normalize_object_lock_mode(raw: Option<String>) -> String {
         Some("GOVERNANCE") => "GOVERNANCE".to_owned(),
         _ => "COMPLIANCE".to_owned(),
     }
+}
+
+fn parse_bool(raw: &str) -> Option<bool> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "true" | "1" | "yes" | "on" => Some(true),
+        "false" | "0" | "no" | "off" => Some(false),
+        _ => None,
+    }
+}
+
+struct WorkerPgUrlHints {
+    sanitized_url: String,
+    pgbouncer_enabled: bool,
+    statement_cache_capacity: Option<usize>,
+}
+
+fn inspect_pg_url_hints(raw_url: &str) -> WorkerPgUrlHints {
+    let Ok(mut parsed) = Url::parse(raw_url) else {
+        return WorkerPgUrlHints {
+            sanitized_url: raw_url.to_owned(),
+            pgbouncer_enabled: false,
+            statement_cache_capacity: None,
+        };
+    };
+
+    let mut pgbouncer_enabled = false;
+    let mut statement_cache_capacity = None;
+    let mut retained: Vec<(String, String)> = Vec::new();
+
+    for (k, v) in parsed.query_pairs() {
+        match k.to_ascii_lowercase().as_str() {
+            "pgbouncer" => {
+                if parse_bool(&v) == Some(true) {
+                    pgbouncer_enabled = true;
+                }
+            }
+            "statement_cache_capacity" | "statement-cache-capacity" => {
+                if let Ok(cap) = v.trim().parse::<usize>() {
+                    statement_cache_capacity = Some(cap.min(4_096));
+                }
+            }
+            _ => retained.push((k.into_owned(), v.into_owned())),
+        }
+    }
+
+    parsed.set_query(None);
+    if !retained.is_empty() {
+        let mut qp = parsed.query_pairs_mut();
+        for (k, v) in &retained {
+            qp.append_pair(k, v);
+        }
+    }
+
+    WorkerPgUrlHints {
+        sanitized_url: parsed.into(),
+        pgbouncer_enabled,
+        statement_cache_capacity,
+    }
+}
+
+fn normalize_pool_mode(
+    raw_mode: Option<String>,
+    pgbouncer_flag: Option<String>,
+    url_hints: Option<&WorkerPgUrlHints>,
+) -> String {
+    if pgbouncer_flag.as_deref().and_then(parse_bool) == Some(true) {
+        return "transaction".to_owned();
+    }
+    if let Some(mode) = raw_mode {
+        match mode.trim().to_ascii_lowercase().as_str() {
+            "transaction" | "pgbouncer" | "tx" => return "transaction".to_owned(),
+            "session" => return "session".to_owned(),
+            "direct" => return "direct".to_owned(),
+            _ => {}
+        }
+    }
+    if let Some(hints) = url_hints
+        && (hints.pgbouncer_enabled || hints.statement_cache_capacity == Some(0))
+    {
+        return "transaction".to_owned();
+    }
+    "direct".to_owned()
 }
 
 impl IamWorkerConfig {
@@ -105,6 +197,30 @@ impl IamWorkerConfig {
         .unwrap_or(1)
         .min(db_max_conns);
 
+        let database_url = lookup_first(&lookup, &["DATABASE_URL", "IAM_DATABASE_URL"]);
+        let url_hints = database_url.as_deref().map(inspect_pg_url_hints);
+        let db_pool_mode = normalize_pool_mode(
+            lookup_first(&lookup, &["IAM_DB_POOL_MODE"]),
+            lookup_first(&lookup, &["IAM_DB_PGBOUNCER_TRANSACTION_MODE"]),
+            url_hints.as_ref(),
+        );
+        let default_stmt_cap = if db_pool_mode == "transaction" {
+            0
+        } else {
+            url_hints
+                .as_ref()
+                .and_then(|h| h.statement_cache_capacity)
+                .unwrap_or(100)
+        };
+        let db_statement_cache_capacity = if db_pool_mode == "transaction" {
+            0
+        } else {
+            lookup_first(&lookup, &["IAM_DB_STATEMENT_CACHE_CAPACITY"])
+                .and_then(|v| v.parse::<usize>().ok())
+                .unwrap_or(default_stmt_cap)
+                .min(4_096)
+        };
+
         Self {
             env_mode: lookup_first(&lookup, &["IAM_ENV"])
                 .unwrap_or_else(|| "development".to_owned())
@@ -112,7 +228,9 @@ impl IamWorkerConfig {
             worker_id: lookup_first(&lookup, &["IAM_WORKER_ID"])
                 .unwrap_or_else(|| "iam-worker-01".to_owned()),
             metrics_bind,
-            database_url: lookup_first(&lookup, &["DATABASE_URL", "IAM_DATABASE_URL"]),
+            database_url,
+            db_pool_mode,
+            db_statement_cache_capacity,
             db_max_conns,
             db_min_conns,
             db_acquire_timeout_ms: lookup_first(&lookup, &["IAM_DB_ACQUIRE_TIMEOUT_MS"])
@@ -174,6 +292,34 @@ impl IamWorkerConfig {
     #[must_use]
     pub fn is_production(&self) -> bool {
         matches!(self.env_mode.as_str(), "production" | "prod")
+    }
+
+    #[must_use]
+    pub fn is_transaction_pool_mode(&self) -> bool {
+        matches!(
+            self.db_pool_mode.trim().to_ascii_lowercase().as_str(),
+            "transaction" | "pgbouncer" | "tx"
+        )
+    }
+
+    /// Builds SQLx `PgConnectOptions` aligned with `PgBouncer` transaction-mode pooling (`AD-03`),
+    /// disabling server-side prepared statements (`statement_cache_capacity = 0`) across worker pods.
+    pub fn build_pg_connect_options(&self, db_url: &str) -> Result<PgConnectOptions, KernelError> {
+        let hints = inspect_pg_url_hints(db_url);
+        let effective_cap = if self.is_transaction_pool_mode() || hints.pgbouncer_enabled {
+            0
+        } else if let Some(url_cap) = hints.statement_cache_capacity {
+            url_cap.min(self.db_statement_cache_capacity)
+        } else {
+            self.db_statement_cache_capacity
+        };
+
+        let opts = PgConnectOptions::from_str(&hints.sanitized_url)
+            .map_err(|e| {
+                KernelError::validation(format!("invalid PostgreSQL connection URL: {e}"))
+            })?
+            .statement_cache_capacity(effective_cap);
+        Ok(opts)
     }
 
     pub fn resolve_pqc_master_seed(&self) -> Result<Option<Zeroizing<Vec<u8>>>, KernelError> {
