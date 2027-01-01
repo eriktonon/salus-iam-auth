@@ -1,3 +1,5 @@
+use std::fmt;
+
 use kernel_pqc::{
     derive_master_seed_from_vault_token, load_pqc_master_seed, parse_pqc_master_seed_hex,
 };
@@ -23,6 +25,37 @@ pub struct IamWorkerConfig {
     pub vault_url: Option<String>,
     pub vault_kek_mount: String,
     pub vault_token: Option<Zeroizing<String>>,
+    pub worm_s3_endpoint: Option<String>,
+    pub worm_bucket: Option<String>,
+    pub worm_s3_region: String,
+    pub worm_s3_access_key: Option<String>,
+    pub worm_s3_secret_key: Option<Zeroizing<String>>,
+    pub worm_s3_ca_cert_path: Option<String>,
+    pub worm_object_lock_mode: String,
+    pub worm_retention_days: u32,
+    pub worm_retry_base_backoff_ms: u64,
+    pub wazuh_syslog_endpoint: Option<String>,
+    pub wazuh_syslog_ca_cert_path: Option<String>,
+}
+
+impl fmt::Debug for IamWorkerConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("IamWorkerConfig")
+            .field("env_mode", &self.env_mode)
+            .field("worker_id", &self.worker_id)
+            .field("metrics_bind", &self.metrics_bind)
+            .field("worm_s3_endpoint", &self.worm_s3_endpoint)
+            .field("worm_bucket", &self.worm_bucket)
+            .field("worm_s3_region", &self.worm_s3_region)
+            .field("worm_object_lock_mode", &self.worm_object_lock_mode)
+            .field("worm_retention_days", &self.worm_retention_days)
+            .field("wazuh_syslog_endpoint", &self.wazuh_syslog_endpoint)
+            .field(
+                "worm_s3_secret_key",
+                &self.worm_s3_secret_key.as_ref().map(|_| "[REDACTED]"),
+            )
+            .finish()
+    }
 }
 
 fn lookup_first(lookup: &dyn Fn(&str) -> Option<String>, keys: &[&str]) -> Option<String> {
@@ -30,6 +63,13 @@ fn lookup_first(lookup: &dyn Fn(&str) -> Option<String>, keys: &[&str]) -> Optio
         .find_map(|k| lookup(k))
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty())
+}
+
+fn normalize_object_lock_mode(raw: Option<String>) -> String {
+    match raw.map(|s| s.trim().to_ascii_uppercase()).as_deref() {
+        Some("GOVERNANCE") => "GOVERNANCE".to_owned(),
+        _ => "COMPLIANCE".to_owned(),
+    }
 }
 
 impl IamWorkerConfig {
@@ -106,6 +146,28 @@ impl IamWorkerConfig {
             vault_kek_mount: lookup_first(&lookup, &["IAM_VAULT_KEK_MOUNT"])
                 .unwrap_or_else(|| "sovereign-iam/pqc-kek".to_owned()),
             vault_token: lookup_first(&lookup, &["IAM_VAULT_TOKEN"]).map(Zeroizing::new),
+            worm_s3_endpoint: lookup_first(&lookup, &["IAM_WORM_S3_ENDPOINT"]),
+            worm_bucket: lookup_first(&lookup, &["IAM_WORM_BUCKET"]),
+            worm_s3_region: lookup_first(&lookup, &["IAM_WORM_S3_REGION"])
+                .unwrap_or_else(|| "us-east-1".to_owned()),
+            worm_s3_access_key: lookup_first(&lookup, &["IAM_WORM_S3_ACCESS_KEY"]),
+            worm_s3_secret_key: lookup_first(&lookup, &["IAM_WORM_S3_SECRET_KEY"])
+                .map(Zeroizing::new),
+            worm_s3_ca_cert_path: lookup_first(&lookup, &["IAM_WORM_S3_CA_CERT_PATH"]),
+            worm_object_lock_mode: normalize_object_lock_mode(lookup_first(
+                &lookup,
+                &["IAM_WORM_OBJECT_LOCK_MODE"],
+            )),
+            worm_retention_days: lookup_first(&lookup, &["IAM_WORM_RETENTION_DAYS"])
+                .and_then(|v| v.parse::<u32>().ok())
+                .unwrap_or(365)
+                .clamp(1, 36_500),
+            worm_retry_base_backoff_ms: lookup_first(&lookup, &["IAM_WORM_RETRY_BASE_MS"])
+                .and_then(|v| v.parse::<u64>().ok())
+                .unwrap_or(500)
+                .clamp(10, 30_000),
+            wazuh_syslog_endpoint: lookup_first(&lookup, &["IAM_WAZUH_SYSLOG_ENDPOINT"]),
+            wazuh_syslog_ca_cert_path: lookup_first(&lookup, &["IAM_WAZUH_SYSLOG_CA_CERT_PATH"]),
         }
     }
 

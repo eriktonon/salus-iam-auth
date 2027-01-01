@@ -69,6 +69,7 @@ services:
       - ./migrations/V8__least_privilege_db_roles.sql:/docker-entrypoint-initdb.d/08_V8__least_privilege_db_roles.sql:ro
       - ./migrations/V9__auth2027_dpop_xwing_and_consent.sql:/docker-entrypoint-initdb.d/09_V9__auth2027_dpop_xwing_and_consent.sql:ro
       - ./migrations/V10__fix_pqc_device_keys_btree_overflow.sql:/docker-entrypoint-initdb.d/10_V10__fix_pqc_device_keys_btree_overflow.sql:ro
+      - ./migrations/V11__distributed_rate_limits_and_worm_replication.sql:/docker-entrypoint-initdb.d/11_V11__distributed_rate_limits_and_worm_replication.sql:ro
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=64m
       - /run/postgresql:rw,noexec,nosuid,size=16m

@@ -14,13 +14,13 @@ use crate::domain::models::{
 };
 use crate::domain::ports::{
     BotDefensePort, ConsumeNonceRecord, DeviceKeyRegistryPort, ExternalChallengeVerifierPort,
-    NonceReplayStorePort, RiskPolicyRepositoryPort,
+    NonceReplayStorePort, RateLimiterPort, RiskPolicyRepositoryPort,
 };
 
-/// Hexagonal 3-Tier server-side `BotDefenseService` (`AD-05`, zero PoW, zero visual puzzle, zero PG16 lock).
+/// Hexagonal 3-Tier server-side `BotDefenseService` (`AD-05`, zero PoW, zero visual puzzle).
 pub struct BotDefenseService {
     pub(crate) hmac_auth: Arc<HmacChallengeAuthority>,
-    pub(crate) rate_limiter: Arc<SlidingWindowRateLimiter>,
+    pub(crate) rate_limiter: Arc<dyn RateLimiterPort>,
     pub(crate) replay_store: Arc<dyn NonceReplayStorePort>,
     pub(crate) device_registry: Arc<dyn DeviceKeyRegistryPort>,
     pub(crate) policy_repo: Arc<dyn RiskPolicyRepositoryPort>,
@@ -33,6 +33,27 @@ impl BotDefenseService {
     pub fn new(
         hmac_auth: Arc<HmacChallengeAuthority>,
         rate_limiter: Arc<SlidingWindowRateLimiter>,
+        replay_store: Arc<dyn NonceReplayStorePort>,
+        device_registry: Arc<dyn DeviceKeyRegistryPort>,
+        policy_repo: Arc<dyn RiskPolicyRepositoryPort>,
+        tier2_verifier: Option<Arc<dyn ExternalChallengeVerifierPort>>,
+        circuit_breaker: Arc<Tier2CircuitBreaker>,
+    ) -> Self {
+        Self::with_distributed_rate_limiter(
+            hmac_auth,
+            rate_limiter,
+            replay_store,
+            device_registry,
+            policy_repo,
+            tier2_verifier,
+            circuit_breaker,
+        )
+    }
+
+    #[must_use]
+    pub fn with_distributed_rate_limiter(
+        hmac_auth: Arc<HmacChallengeAuthority>,
+        rate_limiter: Arc<dyn RateLimiterPort>,
         replay_store: Arc<dyn NonceReplayStorePort>,
         device_registry: Arc<dyn DeviceKeyRegistryPort>,
         policy_repo: Arc<dyn RiskPolicyRepositoryPort>,
@@ -98,14 +119,17 @@ impl BotDefensePort for BotDefenseService {
             .policy_repo
             .get_policy_or_default(ctx.tenant_id)
             .await?;
-        let rate = self.rate_limiter.evaluate_and_consume(
-            ctx.tenant_id,
-            ctx.client_ip,
-            ctx.identifier_sha256.as_deref(),
-            ctx.tls_pqc_negotiated,
-            &policy,
-            ctx.now,
-        )?;
+        let rate = self
+            .rate_limiter
+            .evaluate_and_consume(
+                ctx.tenant_id,
+                ctx.client_ip,
+                ctx.identifier_sha256.as_deref(),
+                ctx.tls_pqc_negotiated,
+                &policy,
+                ctx.now,
+            )
+            .await?;
         if !rate.allowed_within_budget {
             return Err(KernelError::RateLimited(
                 "BotDefensePort Tier 0 sliding-window rate budget exceeded".to_owned(),
@@ -175,14 +199,17 @@ impl BotDefensePort for BotDefenseService {
             .policy_repo
             .get_policy_or_default(req.tenant_id)
             .await?;
-        let rate = self.rate_limiter.evaluate_and_consume(
-            req.tenant_id,
-            req.client_ip,
-            req.identifier_sha256.as_deref(),
-            req.tls_pqc_negotiated,
-            &policy,
-            req.now,
-        )?;
+        let rate = self
+            .rate_limiter
+            .evaluate_and_consume(
+                req.tenant_id,
+                req.client_ip,
+                req.identifier_sha256.as_deref(),
+                req.tls_pqc_negotiated,
+                &policy,
+                req.now,
+            )
+            .await?;
         if !rate.allowed_within_budget {
             return Err(KernelError::RateLimited(
                 "BotDefensePort challenge rate limit exceeded".to_owned(),

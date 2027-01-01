@@ -1,11 +1,13 @@
 use std::collections::HashMap;
 use std::net::IpAddr;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
+use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use kernel_types::{KernelError, TenantId};
 
 use crate::domain::models::TenantRiskPolicy;
+pub use crate::domain::ports::{RateEvaluation, RateLimiterPort};
 
 #[derive(Debug, Clone)]
 struct BucketEntry {
@@ -13,12 +15,6 @@ struct BucketEntry {
     last_refill_ms: i64,
     window_hits: u32,
     window_started_ms: i64,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RateEvaluation {
-    pub allowed_within_budget: bool,
-    pub computed_risk_score: u8,
 }
 
 /// Tier 0 sliding-window token-bucket rate limiter & risk scorer (`AD-05`, `F-17` bounded RAM `< 0.1 ms`).
@@ -52,7 +48,8 @@ impl SlidingWindowRateLimiter {
         now: DateTime<Utc>,
     ) -> Result<RateEvaluation, KernelError> {
         let now_ms = now.timestamp_millis();
-        let window_ms = i64::try_from(policy.tier0_window_seconds.max(5) * 1000).unwrap_or(60_000);
+        let window_ms = i64::try_from(policy.tier0_window_seconds.max(5).saturating_mul(1000))
+            .unwrap_or(60_000);
         let ip_key = format!("ip:{tenant_id}:{}", normalize_ip_or_v6_subnet(client_ip));
 
         let mut guard = self
@@ -107,25 +104,115 @@ impl SlidingWindowRateLimiter {
             id_utilization = util;
         }
 
-        let mut score: u16 = 0;
-        if policy.require_pqc_tls_signal && !tls_pqc_negotiated {
-            score = score.saturating_add(35);
-        }
-        if ip_utilization > 0.60 {
-            score = score.saturating_add(25);
-        }
-        if id_utilization > 0.50 {
-            score = score.saturating_add(35);
-        }
-        if id_utilization > 0.80 {
-            score = score.saturating_add(25);
-        }
-
         Ok(RateEvaluation {
             allowed_within_budget: true,
-            computed_risk_score: u8::try_from(score.min(100)).unwrap_or(100),
+            computed_risk_score: compute_tier0_risk_score(
+                policy.require_pqc_tls_signal,
+                tls_pqc_negotiated,
+                ip_utilization,
+                id_utilization,
+            ),
         })
     }
+}
+
+#[async_trait]
+impl RateLimiterPort for SlidingWindowRateLimiter {
+    async fn evaluate_and_consume(
+        &self,
+        tenant_id: TenantId,
+        client_ip: IpAddr,
+        identifier_sha256: Option<&str>,
+        tls_pqc_negotiated: bool,
+        policy: &TenantRiskPolicy,
+        now: DateTime<Utc>,
+    ) -> Result<RateEvaluation, KernelError> {
+        Self::evaluate_and_consume(
+            self,
+            tenant_id,
+            client_ip,
+            identifier_sha256,
+            tls_pqc_negotiated,
+            policy,
+            now,
+        )
+    }
+}
+
+/// Cloneable shared-memory distributed rate limiter handle allowing multiple in-process
+/// `IamAppState` / `BotDefenseService` replicas to enforce a single deterministic rate ceiling.
+#[derive(Clone)]
+pub struct SharedMemoryDistributedRateLimiter {
+    inner: Arc<SlidingWindowRateLimiter>,
+}
+
+impl Default for SharedMemoryDistributedRateLimiter {
+    fn default() -> Self {
+        Self::new(65_536)
+    }
+}
+
+impl SharedMemoryDistributedRateLimiter {
+    #[must_use]
+    pub fn new(max_tracked_keys: usize) -> Self {
+        Self {
+            inner: Arc::new(SlidingWindowRateLimiter::new(max_tracked_keys)),
+        }
+    }
+
+    #[must_use]
+    pub const fn from_arc(inner: Arc<SlidingWindowRateLimiter>) -> Self {
+        Self { inner }
+    }
+
+    #[must_use]
+    pub fn as_arc(&self) -> Arc<SlidingWindowRateLimiter> {
+        self.inner.clone()
+    }
+}
+
+#[async_trait]
+impl RateLimiterPort for SharedMemoryDistributedRateLimiter {
+    async fn evaluate_and_consume(
+        &self,
+        tenant_id: TenantId,
+        client_ip: IpAddr,
+        identifier_sha256: Option<&str>,
+        tls_pqc_negotiated: bool,
+        policy: &TenantRiskPolicy,
+        now: DateTime<Utc>,
+    ) -> Result<RateEvaluation, KernelError> {
+        self.inner.evaluate_and_consume(
+            tenant_id,
+            client_ip,
+            identifier_sha256,
+            tls_pqc_negotiated,
+            policy,
+            now,
+        )
+    }
+}
+
+pub(crate) fn compute_tier0_risk_score(
+    require_pqc_tls_signal: bool,
+    tls_pqc_negotiated: bool,
+    ip_utilization: f64,
+    id_utilization: f64,
+) -> u8 {
+    let mut score: u16 = 0;
+    if require_pqc_tls_signal && !tls_pqc_negotiated {
+        score = score.saturating_add(35);
+    }
+    if ip_utilization > 0.60 {
+        score = score.saturating_add(25);
+    }
+    if id_utilization > 0.50 {
+        score = score.saturating_add(35);
+    }
+    if id_utilization > 0.80 {
+        score = score.saturating_add(25);
+    }
+    u8::try_from(score.min(100)).unwrap_or(100)
 }
 
 fn ensure_capacity_for_key(
@@ -149,7 +236,7 @@ fn ensure_capacity_for_key(
     Ok(())
 }
 
-fn normalize_ip_or_v6_subnet(ip: IpAddr) -> String {
+pub(crate) fn normalize_ip_or_v6_subnet(ip: IpAddr) -> String {
     match ip {
         IpAddr::V4(v4) => format!("{v4}/32"),
         IpAddr::V6(v6) => {

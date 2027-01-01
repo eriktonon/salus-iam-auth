@@ -15,6 +15,7 @@ use kernel_vault::{
     HttpKvVaultAdapter, HttpKvVaultConfig, InMemorySecretStore, LocalSealedVaultAdapter,
     PqcEnvelopeVault, SecretStorePort,
 };
+use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
 use crate::config::IamServerConfig;
@@ -73,10 +74,52 @@ pub(crate) fn resolve_server_hmac_secret(
     Ok(None)
 }
 
+pub fn resolve_previous_server_pqc_seed(
+    explicit_hex: Option<&str>,
+) -> Result<Option<Zeroizing<Vec<u8>>>, KernelError> {
+    if let Some(raw_hex) = explicit_hex.map(str::trim).filter(|s| !s.is_empty()) {
+        return parse_pqc_master_seed_hex(raw_hex).map(Some).map_err(|e| {
+            KernelError::validation(format!("IAM_PQC_MASTER_SEED_PREVIOUS_HEX: {e}"))
+        });
+    }
+    if let Ok(env_hex) = std::env::var("IAM_PQC_MASTER_SEED_PREVIOUS_HEX") {
+        let trimmed = Zeroizing::new(env_hex.trim().to_owned());
+        if !trimmed.is_empty() {
+            return parse_pqc_master_seed_hex(&trimmed).map(Some).map_err(|e| {
+                KernelError::validation(format!("IAM_PQC_MASTER_SEED_PREVIOUS_HEX: {e}"))
+            });
+        }
+    }
+    if let Ok(env_file) = std::env::var("IAM_PQC_MASTER_SEED_PREVIOUS_FILE") {
+        let path = env_file.trim();
+        if !path.is_empty() {
+            return load_pqc_master_seed(path).map(Some).map_err(|e| {
+                KernelError::validation(format!("IAM_PQC_MASTER_SEED_PREVIOUS_FILE: {e}"))
+            });
+        }
+    }
+    Ok(None)
+}
+
 /// Resolves deterministic `PqcEnvelopeVault` AND deterministic WORM `slh_dsa_pub_b64u` (dropping
 /// the SLH-DSA private key immediately so zero `SLH-DSA` signing state lives on `iam-server`, `AD-10`).
 pub fn build_envelope_vault_and_worm_pub(
     config: &IamServerConfig,
+) -> Result<(Arc<PqcEnvelopeVault>, String), KernelError> {
+    build_envelope_vault_and_worm_pub_with_previous(
+        config,
+        config
+            .pqc_master_seed_previous_hex
+            .as_deref()
+            .map(String::as_str),
+    )
+}
+
+/// Resolves deterministic `PqcEnvelopeVault` with optional `IAM_PQC_MASTER_SEED_PREVIOUS_HEX` fallback
+/// enabling zero-downtime root KEK master-seed rotation while envelopes are re-wrapped online.
+pub fn build_envelope_vault_and_worm_pub_with_previous(
+    config: &IamServerConfig,
+    explicit_previous_seed_hex: Option<&str>,
 ) -> Result<(Arc<PqcEnvelopeVault>, String), KernelError> {
     let vault_ref_uri = format!(
         "vault://{}/kek-01",
@@ -84,13 +127,26 @@ pub fn build_envelope_vault_and_worm_pub(
     );
     match config.resolve_pqc_master_seed()? {
         Some(seed) => {
-            let vault = PqcEnvelopeVault::from_master_seed(
+            let mut vault = PqcEnvelopeVault::from_master_seed(
                 "kek-root-01",
                 vault_ref_uri,
                 MlKemVariant::MlKem768,
                 &seed,
             )
             .map_err(|e| KernelError::Internal(e.to_string()))?;
+            if let Some(prev_seed) = resolve_previous_server_pqc_seed(explicit_previous_seed_hex)? {
+                let same_seed = prev_seed.len() == seed.len()
+                    && bool::from(prev_seed.as_slice().ct_eq(seed.as_slice()));
+                if !same_seed {
+                    vault = vault
+                        .with_previous_master_seed(
+                            "kek-root-01",
+                            MlKemVariant::MlKem768,
+                            &prev_seed,
+                        )
+                        .map_err(|e| KernelError::Internal(e.to_string()))?;
+                }
+            }
             let worm_pub = WormAnchorSigner::from_master_seed("worker-worm-slh-01", &seed)
                 .map_err(|e| KernelError::Internal(e.to_string()))?
                 .public_key_b64u();

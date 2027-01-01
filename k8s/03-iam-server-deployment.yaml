@@ -1,0 +1,199 @@
+# =============================================================================
+# Salus IAM Auth v1.3 — Multi-Replica HA iam-server Deployment (PodSecurity: restricted)
+# Ports:
+#   - 8460/TCP -> HTTPS TLS 1.3 (X25519MLKEM768) REST / OIDC / OAuth 2.1 / SCIM 2.0
+#   - 8461/TCP -> HTTP/2 gRPC Zanzibar AuthZ (< 2 ms p95)
+#   - 8462/TCP -> Internal Readiness / Health / Prometheus Metrics
+# =============================================================================
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: salus-iam-server-sa
+  namespace: salus-iam
+  labels:
+    app.kubernetes.io/name: salus-iam-server
+    app.kubernetes.io/component: identity-server
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: salus-iam-server
+  namespace: salus-iam
+  labels:
+    app.kubernetes.io/name: salus-iam-server
+    app.kubernetes.io/component: identity-server
+    app.kubernetes.io/version: "1.3.0"
+spec:
+  replicas: 3
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: salus-iam-server
+      app.kubernetes.io/component: identity-server
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: salus-iam-server
+        app.kubernetes.io/component: identity-server
+        app.kubernetes.io/version: "1.3.0"
+    spec:
+      serviceAccountName: salus-iam-server-sa
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: salus-iam-server
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: salus-iam-server
+      containers:
+        - name: iam-server
+          image: ghcr.io/eriktonon/salus-iam-auth:1.3.0
+          imagePullPolicy: IfNotPresent
+          workingDir: /tmp
+          ports:
+            - name: https
+              containerPort: 8460
+              protocol: TCP
+            - name: grpc
+              containerPort: 8461
+              protocol: TCP
+            - name: metrics
+              containerPort: 8462
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: salus-iam-config
+            - secretRef:
+                name: salus-iam-secrets
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            seccompProfile:
+              type: RuntimeDefault
+          # 768 MiB limit = 512 MiB Argon2id semaphore ceiling (8 * 64 MiB) + 256 MiB runtime headroom
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "256Mi"
+              ephemeral-storage: "64Mi"
+            limits:
+              cpu: "2000m"
+              memory: "768Mi"
+              ephemeral-storage: "128Mi"
+          startupProbe:
+            exec:
+              command:
+                - /usr/local/bin/salus
+                - healthcheck
+                - --url
+                - http://127.0.0.1:8462/ready
+            initialDelaySeconds: 3
+            periodSeconds: 3
+            timeoutSeconds: 3
+            failureThreshold: 10
+          readinessProbe:
+            exec:
+              command:
+                - /usr/local/bin/salus
+                - healthcheck
+                - --url
+                - http://127.0.0.1:8462/ready
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            exec:
+              command:
+                - /usr/local/bin/salus
+                - healthcheck
+                - --url
+                - http://127.0.0.1:8462/ready
+            initialDelaySeconds: 15
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          volumeMounts:
+            - name: tls-certs
+              mountPath: /etc/sovereign-iam/certs
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tls-certs
+          secret:
+            secretName: salus-iam-tls
+            defaultMode: 0440
+        - name: tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: 64Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: salus-iam-server
+  namespace: salus-iam
+  labels:
+    app.kubernetes.io/name: salus-iam-server
+    app.kubernetes.io/component: identity-server
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: salus-iam-server
+    app.kubernetes.io/component: identity-server
+  ports:
+    - name: https
+      port: 8460
+      targetPort: https
+      protocol: TCP
+    - name: grpc
+      port: 8461
+      targetPort: grpc
+      protocol: TCP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: salus-iam-server-metrics
+  namespace: salus-iam
+  labels:
+    app.kubernetes.io/name: salus-iam-server
+    app.kubernetes.io/component: metrics
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: salus-iam-server
+    app.kubernetes.io/component: identity-server
+  ports:
+    - name: metrics
+      port: 8462
+      targetPort: metrics
+      protocol: TCP

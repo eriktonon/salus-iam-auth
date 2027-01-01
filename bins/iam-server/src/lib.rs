@@ -19,6 +19,7 @@ pub mod state_vault;
 pub mod ui;
 
 pub use auth_extract::PeerClientIp;
+pub use config::build_pg_connect_options;
 pub use grpc::codec_router::{AuthzGrpcClient, build_grpc_router};
 pub use handlers::{build_metrics_router, build_rest_router};
-pub use state::{IamAppState, IamServerConfig};
+pub use state::{IamAppState, IamServerConfig, SharedInMemoryClusterBacking};

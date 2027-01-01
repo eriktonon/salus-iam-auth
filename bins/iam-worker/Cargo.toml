@@ -10,18 +10,28 @@ workspace = true
 
 [dependencies]
 axum.workspace = true
+base64.workspace = true
 bc-audit-worm.workspace = true
+chrono.workspace = true
+hex.workspace = true
+hmac.workspace = true
 http.workspace = true
 kernel-observability.workspace = true
 kernel-outbox.workspace = true
 kernel-pqc.workspace = true
 kernel-types.workspace = true
+reqwest.workspace = true
+rustls-pki-types.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
 sqlx.workspace = true
 tokio.workspace = true
+tokio-rustls.workspace = true
 tracing.workspace = true
+url.workspace = true
+uuid.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
-chrono.workspace = true
-serde_json.workspace = true
 tower.workspace = true

@@ -1,0 +1,17 @@
+# =============================================================================
+# Salus IAM Auth v1.3 — Hardened Kubernetes Namespace (PodSecurity: restricted)
+# =============================================================================
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: salus-iam
+  labels:
+    app.kubernetes.io/name: salus-iam-auth
+    app.kubernetes.io/part-of: salus-iam-platform
+    app.kubernetes.io/managed-by: kustomize
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/audit-version: latest
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/warn-version: latest

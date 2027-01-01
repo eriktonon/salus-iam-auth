@@ -9,12 +9,13 @@ use crate::application::hash_chain::{GENESIS_PREV_HASH, build_chained_audit_reco
 use crate::domain::models::{
     ChainedAuditRecord, NewAuditEvent, NewSlhDsaWormAnchor, WormAnchorRecord,
 };
-use crate::domain::ports::AuditLedgerRepository;
+use crate::domain::ports::{AuditLedgerRepository, WormReplicationCheckpoint};
 
 #[derive(Default)]
 struct AuditStoreState {
     events: HashMap<TenantId, Vec<ChainedAuditRecord>>,
     anchors: HashMap<TenantId, Vec<WormAnchorRecord>>,
+    checkpoints: HashMap<(String, TenantId), WormReplicationCheckpoint>,
 }
 
 /// Append-only WORM in-memory `AuditLedgerRepository` (zero mutation/deletion operations).
@@ -142,5 +143,88 @@ impl AuditLedgerRepository for InMemoryAuditLedgerRepository {
             .take(page.limit as usize)
             .collect();
         Ok((sliced, total))
+    }
+
+    async fn list_anchored_tenants(&self) -> Result<Vec<TenantId>, KernelError> {
+        let guard = self
+            .state
+            .read()
+            .map_err(|_| KernelError::Internal("audit lock poisoned".to_owned()))?;
+        let mut tenants: Vec<TenantId> = guard
+            .anchors
+            .iter()
+            .filter_map(|(tid, list)| (!list.is_empty()).then_some(*tid))
+            .collect();
+        tenants.sort_by_key(|t| t.as_uuid());
+        Ok(tenants)
+    }
+
+    async fn list_worm_anchors_after_seq(
+        &self,
+        tenant_id: TenantId,
+        after_seq: i64,
+        limit: u32,
+    ) -> Result<Vec<WormAnchorRecord>, KernelError> {
+        let guard = self
+            .state
+            .read()
+            .map_err(|_| KernelError::Internal("audit lock poisoned".to_owned()))?;
+        let cap = limit.clamp(1, 1000) as usize;
+        let mut items: Vec<WormAnchorRecord> = guard
+            .anchors
+            .get(&tenant_id)
+            .map(|list| {
+                list.iter()
+                    .filter(|a| a.last_seq > after_seq)
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+        items.sort_by_key(|a| a.last_seq);
+        items.truncate(cap);
+        Ok(items)
+    }
+
+    async fn get_replication_cursor(
+        &self,
+        sink_kind: &str,
+        tenant_id: TenantId,
+    ) -> Result<i64, KernelError> {
+        let guard = self
+            .state
+            .read()
+            .map_err(|_| KernelError::Internal("audit lock poisoned".to_owned()))?;
+        Ok(guard
+            .checkpoints
+            .get(&(sink_kind.to_owned(), tenant_id))
+            .map_or(0, |cp| cp.last_sequence_num))
+    }
+
+    async fn upsert_replication_cursor(
+        &self,
+        mut checkpoint: WormReplicationCheckpoint,
+    ) -> Result<(), KernelError> {
+        let mut guard = self
+            .state
+            .write()
+            .map_err(|_| KernelError::Internal("audit lock poisoned".to_owned()))?;
+        let key = (checkpoint.sink_kind.clone(), checkpoint.tenant_id);
+        match guard.checkpoints.get_mut(&key) {
+            Some(existing) => {
+                checkpoint.last_sequence_num =
+                    existing.last_sequence_num.max(checkpoint.last_sequence_num);
+                if checkpoint.last_anchor_id.is_none() {
+                    checkpoint.last_anchor_id = existing.last_anchor_id;
+                }
+                if checkpoint.last_payload_sha256.is_none() {
+                    checkpoint.last_payload_sha256 = existing.last_payload_sha256.clone();
+                }
+                *existing = checkpoint;
+            }
+            None => {
+                guard.checkpoints.insert(key, checkpoint);
+            }
+        }
+        Ok(())
     }
 }
