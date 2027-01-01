@@ -5,6 +5,7 @@ pub mod cli_args;
 pub mod cmd_bootstrap;
 pub mod cmd_healthcheck;
 pub mod cmd_quickstart;
+pub mod cmd_rewrap_master;
 pub mod cmd_token_dpop;
 pub mod cmd_verify_bench;
 
@@ -237,6 +238,7 @@ async fn dispatch(cmd: SalusCommand) -> Result<(), CliError> {
         )?,
         SalusCommand::KatBench { iterations } => cmd_verify_bench::run_kat_bench(iterations)?,
         SalusCommand::Healthcheck(o) => cmd_healthcheck::run_healthcheck(o).await?,
+        SalusCommand::KeysRewrapMaster(o) => cmd_rewrap_master::run_rewrap_master(o).await?,
     }
     Ok(())
 }

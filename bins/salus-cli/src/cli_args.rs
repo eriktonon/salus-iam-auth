@@ -1,7 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 use std::path::PathBuf;
 
 use kernel_pqc::SUITE_SIG_RFC10073;
+use zeroize::Zeroizing;
 
 use crate::CliError;
 
@@ -47,6 +49,30 @@ pub struct HealthcheckOpts {
     pub timeout_secs: u64,
 }
 
+#[derive(Clone, PartialEq, Eq)]
+pub struct RewrapMasterOpts {
+    pub old_seed_hex: Zeroizing<String>,
+    pub new_seed_hex: Zeroizing<String>,
+    pub local_vault_dir: Option<PathBuf>,
+    pub database_url: Option<String>,
+    pub dry_run: bool,
+}
+
+impl fmt::Debug for RewrapMasterOpts {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RewrapMasterOpts")
+            .field("old_seed_hex", &"[REDACTED]")
+            .field("new_seed_hex", &"[REDACTED]")
+            .field("local_vault_dir", &self.local_vault_dir)
+            .field(
+                "database_url",
+                &self.database_url.as_ref().map(|_| "[CONFIGURED]"),
+            )
+            .field("dry_run", &self.dry_run)
+            .finish()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SalusCommand {
     Help,
@@ -76,6 +102,7 @@ pub enum SalusCommand {
         iterations: usize,
     },
     Healthcheck(HealthcheckOpts),
+    KeysRewrapMaster(RewrapMasterOpts),
 }
 
 #[must_use]
@@ -88,6 +115,7 @@ Usage:\n  \
   salus token exchange --issuer <url/t/slug> --client-id <id> --client-secret <sec> [--audience <aud>] [--scope <s1>] [--dpop]\n  \
   salus verify token --token <jwt> --jwks-file <path> --issuer <iss> --audience <aud>\n  \
   salus verify dpop --proof <jws> --method <htm> --url <htu> [--access-token <tok>] [--jkt <jkt>]\n  \
+  salus keys rewrap-master [--old-seed-hex <128hex>] [--new-seed-hex <128hex>] [--local-vault-dir <dir>] [--database-url <url>] [--dry-run]\n  \
   salus healthcheck [--worker] [--url <http://127.0.0.1:8460>] [--ca-cert <path>] [--sni <host>]\n  \
   salus kat-bench [--iterations 200]"
 }
@@ -277,6 +305,57 @@ pub fn parse_cli_args(args: &[String]) -> Result<SalusCommand, CliError> {
                 ca_cert: f.opt("--ca-cert").map(PathBuf::from),
                 sni: f.opt("--sni"),
                 timeout_secs,
+            }))
+        }
+        ("keys", Some("rewrap-master")) => {
+            let spec = "--old-seed-hex --new-seed-hex --local-vault-dir --database-url";
+            let Some(f) = FlagMap::parse(&args[2..], "--dry-run", spec)? else {
+                return Ok(SalusCommand::Help);
+            };
+            let old_seed_hex = f
+                .opt("--old-seed-hex")
+                .or_else(|| std::env::var("IAM_PQC_MASTER_SEED_PREVIOUS_HEX").ok())
+                .map(|s| Zeroizing::new(s.trim().to_owned()))
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    CliError::Usage(
+                        "missing '--old-seed-hex' (or IAM_PQC_MASTER_SEED_PREVIOUS_HEX)".into(),
+                    )
+                })?;
+            let new_seed_hex = f
+                .opt("--new-seed-hex")
+                .or_else(|| std::env::var("IAM_PQC_MASTER_SEED_HEX").ok())
+                .map(|s| Zeroizing::new(s.trim().to_owned()))
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    CliError::Usage("missing '--new-seed-hex' (or IAM_PQC_MASTER_SEED_HEX)".into())
+                })?;
+            let local_vault_dir = f.opt("--local-vault-dir").map(PathBuf::from);
+            let database_url = f
+                .opt("--database-url")
+                .or_else(|| {
+                    if local_vault_dir.is_none() {
+                        std::env::var("DATABASE_URL")
+                            .ok()
+                            .or_else(|| std::env::var("IAM_DATABASE_URL").ok())
+                    } else {
+                        None
+                    }
+                })
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty());
+            if local_vault_dir.is_none() && database_url.is_none() {
+                return Err(CliError::Usage(
+                    "at least one target ('--local-vault-dir' or '--database-url' / DATABASE_URL) is required"
+                        .into(),
+                ));
+            }
+            Ok(SalusCommand::KeysRewrapMaster(RewrapMasterOpts {
+                old_seed_hex,
+                new_seed_hex,
+                local_vault_dir,
+                database_url,
+                dry_run: f.has("--dry-run"),
             }))
         }
         _ => Err(CliError::Usage(format!(

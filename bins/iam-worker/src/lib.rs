@@ -9,6 +9,7 @@
 
 pub mod config;
 pub mod probes;
+pub mod worm_replicator;
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -27,11 +28,18 @@ use sqlx::PgPool;
 
 pub use config::IamWorkerConfig;
 pub use probes::build_worker_probe_router;
+pub use worm_replicator::{
+    AwsSigV4SignedPut, S3ObjectLockSinkConfig, WormReplicationService, WormReplicationTickStats,
+    build_sigv4_s3_object_lock_put, compute_aws_sigv4_put_authorization,
+    format_rfc5424_octet_counted_worm_anchor, serialize_canonical_worm_anchor,
+};
 
 #[derive(Debug, Clone, Default)]
 pub struct WorkerTickSummary {
     pub outbox_published: u64,
     pub worm_batches_anchored: u64,
+    pub worm_anchors_replicated_s3: u64,
+    pub worm_anchors_exported_syslog: u64,
     pub gc_purged_rows: u64,
 }
 
@@ -46,6 +54,7 @@ pub struct IamWorkerEngine {
     pub pg_pool: Option<PgPool>,
     pub outbox: Arc<dyn OutboxPort>,
     pub worm_service: Arc<WormBatchAnchoringService>,
+    pub worm_replicator: Option<Arc<WormReplicationService>>,
 }
 
 impl IamWorkerEngine {
@@ -89,6 +98,31 @@ impl IamWorkerEngine {
         worm_anchor_batch_events: u32,
         worm_anchor_interval_secs: u64,
     ) -> Result<Arc<Self>, KernelError> {
+        Self::new_with_ports_limits_and_replicator(
+            worker_id,
+            outbox,
+            audit_repo,
+            pg_pool,
+            master_seed,
+            outbox_batch_size,
+            worm_anchor_batch_events,
+            worm_anchor_interval_secs,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_with_ports_limits_and_replicator(
+        worker_id: impl Into<String>,
+        outbox: Arc<dyn OutboxPort>,
+        audit_repo: Arc<dyn AuditLedgerRepository>,
+        pg_pool: Option<PgPool>,
+        master_seed: Option<&[u8]>,
+        outbox_batch_size: u32,
+        worm_anchor_batch_events: u32,
+        worm_anchor_interval_secs: u64,
+        worm_replicator: Option<Arc<WormReplicationService>>,
+    ) -> Result<Arc<Self>, KernelError> {
         let kat_report =
             verify_nist_kats().map_err(|e| KernelError::ServiceUnavailable(e.to_string()))?;
         let metrics = Arc::new(PrometheusMetricsRegistry::new());
@@ -127,7 +161,29 @@ impl IamWorkerEngine {
             pg_pool,
             outbox,
             worm_service,
+            worm_replicator,
         }))
+    }
+
+    pub fn new_with_ports_and_config(
+        cfg: &IamWorkerConfig,
+        outbox: Arc<dyn OutboxPort>,
+        audit_repo: Arc<dyn AuditLedgerRepository>,
+        pg_pool: Option<PgPool>,
+    ) -> Result<Arc<Self>, KernelError> {
+        let seed = cfg.resolve_pqc_master_seed()?;
+        let replicator = WormReplicationService::from_worker_config(cfg, audit_repo.clone())?;
+        Self::new_with_ports_limits_and_replicator(
+            cfg.worker_id.clone(),
+            outbox,
+            audit_repo,
+            pg_pool,
+            seed.as_deref().map(Vec::as_slice),
+            cfg.outbox_batch_size,
+            cfg.worm_anchor_batch_events,
+            cfg.worm_anchor_interval_secs,
+            replicator,
+        )
     }
 
     pub fn new_in_memory() -> Result<Arc<Self>, KernelError> {
@@ -140,16 +196,11 @@ impl IamWorkerEngine {
     }
 
     pub fn new_in_memory_with_config(cfg: &IamWorkerConfig) -> Result<Arc<Self>, KernelError> {
-        let seed = cfg.resolve_pqc_master_seed()?;
-        Self::new_with_ports_and_limits(
-            cfg.worker_id.clone(),
+        Self::new_with_ports_and_config(
+            cfg,
             Arc::new(InMemoryOutboxRepository::new()),
             Arc::new(InMemoryAuditLedgerRepository::new()),
             None,
-            seed.as_deref().map(Vec::as_slice),
-            cfg.outbox_batch_size,
-            cfg.worm_anchor_batch_events,
-            cfg.worm_anchor_interval_secs,
         )
     }
 
@@ -157,19 +208,9 @@ impl IamWorkerEngine {
         cfg: &IamWorkerConfig,
         pool: PgPool,
     ) -> Result<Arc<Self>, KernelError> {
-        let seed = cfg.resolve_pqc_master_seed()?;
         let outbox = Arc::new(PostgresOutboxRepository::new(pool.clone()));
         let audit = Arc::new(PgAuditLedgerRepository::new(pool.clone()));
-        Self::new_with_ports_and_limits(
-            cfg.worker_id.clone(),
-            outbox,
-            audit,
-            Some(pool),
-            seed.as_deref().map(Vec::as_slice),
-            cfg.outbox_batch_size,
-            cfg.worm_anchor_batch_events,
-            cfg.worm_anchor_interval_secs,
-        )
+        Self::new_with_ports_and_config(cfg, outbox, audit, Some(pool))
     }
 
     pub async fn drain_outbox_tick(&self) -> Result<u64, KernelError> {
@@ -193,7 +234,23 @@ impl IamWorkerEngine {
         Ok(published)
     }
 
+    pub async fn replicate_worm_anchors_tick(
+        &self,
+    ) -> Result<WormReplicationTickStats, KernelError> {
+        let Some(ref replicator) = self.worm_replicator else {
+            return Ok(WormReplicationTickStats::default());
+        };
+        replicator
+            .replicate_pending_anchors(self.outbox_batch_size)
+            .await
+    }
+
     pub async fn anchor_worm_and_gc_tick(&self) -> Result<(u64, u64), KernelError> {
+        let (batches_count, _, _, gc_purged_rows) = self.anchor_replicate_and_gc_tick().await?;
+        Ok((batches_count, gc_purged_rows))
+    }
+
+    async fn anchor_replicate_and_gc_tick(&self) -> Result<(u64, u64, u64, u64), KernelError> {
         let anchored = self
             .worm_service
             .anchor_pending_batches(self.worm_anchor_batch_events)
@@ -204,19 +261,38 @@ impl IamWorkerEngine {
                 .worm_anchors_sealed_total
                 .fetch_add(batches_count, Ordering::Relaxed);
         }
+        let rep = match self.replicate_worm_anchors_tick().await {
+            Ok(stats) => stats,
+            Err(err) => {
+                tracing::warn!(error = %err, "WORM external replication tick error");
+                WormReplicationTickStats::default()
+            }
+        };
         let gc_purged_rows = match self.pg_pool.as_ref() {
             Some(pool) => probes::run_postgres_gc(pool).await,
             None => 0,
         };
-        Ok((batches_count, gc_purged_rows))
+        Ok((
+            batches_count,
+            rep.s3_replicated,
+            rep.syslog_exported,
+            gc_purged_rows,
+        ))
     }
 
     pub async fn run_single_tick(&self) -> Result<WorkerTickSummary, KernelError> {
         let outbox_published = self.drain_outbox_tick().await?;
-        let (worm_batches_anchored, gc_purged_rows) = self.anchor_worm_and_gc_tick().await?;
+        let (
+            worm_batches_anchored,
+            worm_anchors_replicated_s3,
+            worm_anchors_exported_syslog,
+            gc_purged_rows,
+        ) = self.anchor_replicate_and_gc_tick().await?;
         Ok(WorkerTickSummary {
             outbox_published,
             worm_batches_anchored,
+            worm_anchors_replicated_s3,
+            worm_anchors_exported_syslog,
             gc_purged_rows,
         })
     }

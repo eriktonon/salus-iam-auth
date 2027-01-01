@@ -2,6 +2,8 @@ use std::fmt;
 use std::str::FromStr;
 
 use kernel_types::KernelError;
+use sqlx::postgres::PgConnectOptions;
+use url::Url;
 use zeroize::Zeroizing;
 
 #[derive(Clone)]
@@ -11,10 +13,14 @@ pub struct IamServerConfig {
     pub grpc_bind: String,
     pub metrics_bind: String,
     pub database_url: Option<String>,
+    pub read_replica_database_url: Option<String>,
+    pub db_pool_mode: String,
+    pub db_statement_cache_capacity: usize,
     pub db_max_conns: u32,
     pub db_min_conns: u32,
     pub db_acquire_timeout_ms: u64,
     pub db_idle_timeout_secs: u64,
+    pub rate_limit_backend: String,
     pub argon2_max_concurrent: usize,
     pub argon2_acquire_timeout_ms: u64,
     pub argon2_memory_kib: u32,
@@ -32,6 +38,7 @@ pub struct IamServerConfig {
     pub bot_tier0_rps_limit: Option<u32>,
     pub bot_tier2_timeout_ms: Option<u16>,
     pub pqc_master_seed_hex: Option<Zeroizing<String>>,
+    pub pqc_master_seed_previous_hex: Option<Zeroizing<String>>,
     pub pqc_master_seed_file: Option<String>,
     pub vault_mode: String,
     pub vault_mode_explicit: bool,
@@ -56,6 +63,16 @@ impl fmt::Debug for IamServerConfig {
             .field("issuer_base_url", &self.issuer_base_url)
             .field("tls_enabled", &self.tls_enabled)
             .field("vault_mode", &self.vault_mode)
+            .field("db_pool_mode", &self.db_pool_mode)
+            .field(
+                "db_statement_cache_capacity",
+                &self.effective_statement_cache_capacity(),
+            )
+            .field("rate_limit_backend", &self.rate_limit_backend)
+            .field(
+                "has_read_replica",
+                &self.read_replica_database_url.is_some(),
+            )
             .finish()
     }
 }
@@ -100,6 +117,109 @@ fn parse_csv(raw: Option<String>, default_csv: &str) -> Vec<String> {
     .unwrap_or_else(|| default_csv.split(',').map(str::to_owned).collect())
 }
 
+#[derive(Debug, Clone)]
+struct PgUrlHints {
+    sanitized_url: String,
+    pgbouncer_enabled: bool,
+    statement_cache_capacity: Option<usize>,
+}
+
+fn inspect_pg_url_hints(raw_url: &str) -> PgUrlHints {
+    let Ok(mut parsed) = Url::parse(raw_url) else {
+        return PgUrlHints {
+            sanitized_url: raw_url.to_owned(),
+            pgbouncer_enabled: false,
+            statement_cache_capacity: None,
+        };
+    };
+
+    let mut pgbouncer_enabled = false;
+    let mut statement_cache_capacity = None;
+    let mut retained: Vec<(String, String)> = Vec::new();
+
+    for (k, v) in parsed.query_pairs() {
+        let lower = k.to_ascii_lowercase();
+        match lower.as_str() {
+            "pgbouncer" => {
+                if parse_bool(&v) == Some(true) {
+                    pgbouncer_enabled = true;
+                }
+            }
+            "statement_cache_capacity" | "statement-cache-capacity" => {
+                if let Ok(cap) = v.trim().parse::<usize>() {
+                    statement_cache_capacity = Some(cap.min(4_096));
+                }
+            }
+            _ => retained.push((k.into_owned(), v.into_owned())),
+        }
+    }
+
+    parsed.set_query(None);
+    if !retained.is_empty() {
+        let mut qp = parsed.query_pairs_mut();
+        for (k, v) in &retained {
+            qp.append_pair(k, v);
+        }
+    }
+
+    PgUrlHints {
+        sanitized_url: parsed.into(),
+        pgbouncer_enabled,
+        statement_cache_capacity,
+    }
+}
+
+fn normalize_pool_mode(raw: Option<String>, url_hints: Option<&PgUrlHints>) -> String {
+    if let Some(mode) = raw {
+        match mode.trim().to_ascii_lowercase().as_str() {
+            "transaction" | "pgbouncer" | "tx" => return "transaction".to_owned(),
+            "session" => return "session".to_owned(),
+            "direct" => return "direct".to_owned(),
+            _ => {}
+        }
+    }
+    if let Some(hints) = url_hints
+        && (hints.pgbouncer_enabled || hints.statement_cache_capacity == Some(0))
+    {
+        return "transaction".to_owned();
+    }
+    "direct".to_owned()
+}
+
+fn normalize_rate_limit_backend(raw: Option<String>) -> String {
+    match raw
+        .as_deref()
+        .map(|v| v.trim().to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("memory" | "in_memory" | "ram") => "memory".to_owned(),
+        _ => "postgres".to_owned(),
+    }
+}
+
+/// Builds SQLx `PgConnectOptions` aligned with `PgBouncer` transaction-mode pooling (`AD-03`).
+/// When `IAM_DB_POOL_MODE` is `"transaction"`/`"pgbouncer"` or the URL specifies
+/// `?pgbouncer=true` / `?statement_cache_capacity=0`, server-side prepared-statement caching
+/// is deterministically disabled (`statement_cache_capacity = 0`).
+pub fn build_pg_connect_options(
+    db_url: &str,
+    cfg: &IamServerConfig,
+) -> Result<PgConnectOptions, KernelError> {
+    let hints = inspect_pg_url_hints(db_url);
+    let effective_cap = if cfg.is_transaction_pool_mode() || hints.pgbouncer_enabled {
+        0
+    } else if let Some(url_cap) = hints.statement_cache_capacity {
+        url_cap.min(cfg.effective_statement_cache_capacity())
+    } else {
+        cfg.effective_statement_cache_capacity()
+    };
+
+    let opts = PgConnectOptions::from_str(&hints.sanitized_url)
+        .map_err(|e| KernelError::validation(format!("invalid PostgreSQL connection URL: {e}")))?
+        .statement_cache_capacity(effective_cap);
+    Ok(opts)
+}
+
 impl IamServerConfig {
     #[must_use]
     pub fn from_env() -> Self {
@@ -114,6 +234,7 @@ impl IamServerConfig {
         cfg.issuer_base_url = issuer_base_url.to_owned();
         cfg.webauthn_rp_id = rp_id.to_owned();
         cfg.webauthn_origin = rp_origin.to_owned();
+        cfg.pqc_master_seed_previous_hex = None;
         cfg
     }
 
@@ -133,6 +254,34 @@ impl IamServerConfig {
         } else {
             (None, None)
         };
+        let database_url = lookup_first(&lookup, &["DATABASE_URL", "IAM_DATABASE_URL"]);
+        let read_replica_database_url = lookup_first(&lookup, &["IAM_READ_REPLICA_DATABASE_URL"]);
+        let url_hints = database_url.as_deref().map(inspect_pg_url_hints);
+        let db_pool_mode = normalize_pool_mode(
+            lookup_first(&lookup, &["IAM_DB_POOL_MODE"]),
+            url_hints.as_ref(),
+        );
+        let default_stmt_cap = if db_pool_mode == "transaction" {
+            0
+        } else {
+            url_hints
+                .as_ref()
+                .and_then(|h| h.statement_cache_capacity)
+                .unwrap_or(100)
+        };
+        let db_statement_cache_capacity = if db_pool_mode == "transaction" {
+            0
+        } else {
+            lookup_num(
+                &lookup,
+                &["IAM_DB_STATEMENT_CACHE_CAPACITY"],
+                default_stmt_cap,
+                0,
+                4_096,
+            )
+        };
+        let rate_limit_backend =
+            normalize_rate_limit_backend(lookup_first(&lookup, &["IAM_RATE_LIMIT_BACKEND"]));
         let db_max_conns = lookup_num(
             &lookup,
             &["IAM_SERVER_DB_MAX_CONNS", "IAM_DB_MAX_CONNECTIONS"],
@@ -169,7 +318,10 @@ impl IamServerConfig {
                 .unwrap_or_else(|| "0.0.0.0:8461".to_owned()),
             metrics_bind: lookup_first(&lookup, &["IAM_METRICS_BIND_ADDR", "IAM_METRICS_BIND"])
                 .unwrap_or_else(|| "127.0.0.1:8462".to_owned()),
-            database_url: lookup_first(&lookup, &["DATABASE_URL", "IAM_DATABASE_URL"]),
+            database_url,
+            read_replica_database_url,
+            db_pool_mode,
+            db_statement_cache_capacity,
             db_max_conns,
             db_min_conns,
             db_acquire_timeout_ms: lookup_num(
@@ -186,6 +338,7 @@ impl IamServerConfig {
                 10,
                 3_600,
             ),
+            rate_limit_backend,
             argon2_max_concurrent: lookup_num(&lookup, &["IAM_ARGON2_MAX_CONCURRENT"], 8, 1, 32),
             argon2_acquire_timeout_ms: lookup_num(
                 &lookup,
@@ -225,6 +378,11 @@ impl IamServerConfig {
                 .map(|v| v.clamp(200, 1_500)),
             pqc_master_seed_hex: lookup_first(&lookup, &["IAM_PQC_MASTER_SEED_HEX"])
                 .map(Zeroizing::new),
+            pqc_master_seed_previous_hex: lookup_first(
+                &lookup,
+                &["IAM_PQC_MASTER_SEED_PREVIOUS_HEX"],
+            )
+            .map(Zeroizing::new),
             pqc_master_seed_file: lookup_first(&lookup, &["IAM_PQC_MASTER_SEED_FILE"]),
             vault_mode,
             vault_mode_explicit,
@@ -266,6 +424,28 @@ impl IamServerConfig {
     #[must_use]
     pub fn is_test(&self) -> bool {
         self.env_mode == "test"
+    }
+
+    #[must_use]
+    pub fn is_transaction_pool_mode(&self) -> bool {
+        matches!(
+            self.db_pool_mode.trim().to_ascii_lowercase().as_str(),
+            "transaction" | "pgbouncer" | "tx"
+        )
+    }
+
+    #[must_use]
+    pub fn effective_statement_cache_capacity(&self) -> usize {
+        if self.is_transaction_pool_mode() {
+            return 0;
+        }
+        if let Some(ref url) = self.database_url {
+            let hints = inspect_pg_url_hints(url);
+            if hints.pgbouncer_enabled || hints.statement_cache_capacity == Some(0) {
+                return 0;
+            }
+        }
+        self.db_statement_cache_capacity
     }
 
     #[must_use]

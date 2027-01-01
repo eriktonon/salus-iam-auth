@@ -1,3 +1,5 @@
+use std::net::IpAddr;
+
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use kernel_types::{KernelError, TenantId, VaultRef};
@@ -7,6 +9,26 @@ use crate::domain::models::{
     IssueChallengeInput, IssuedChallenge, NonceKind, ProtectedAction, TenantRiskPolicy,
     VerifiedAttestation, VerifyProofInput,
 };
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RateEvaluation {
+    pub allowed_within_budget: bool,
+    pub computed_risk_score: u8,
+}
+
+/// Distributed or in-memory Tier 0 sliding-window token-bucket rate limiter port (`AD-05`).
+#[async_trait]
+pub trait RateLimiterPort: Send + Sync {
+    async fn evaluate_and_consume(
+        &self,
+        tenant_id: TenantId,
+        client_ip: IpAddr,
+        identifier_sha256: Option<&str>,
+        tls_pqc_negotiated: bool,
+        policy: &TenantRiskPolicy,
+        now: DateTime<Utc>,
+    ) -> Result<RateEvaluation, KernelError>;
+}
 
 /// Hexagonal 3-Tier server-side BotDefensePort (`sovereign-iam-api-contract.md` §4, `AD-05`).
 #[async_trait]

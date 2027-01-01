@@ -11,20 +11,26 @@ version: "1.1.0"
 
 Chaves privadas de tenant ficam seladas em `ENVELOPE_VERSION_V2` (**CFRG X-Wing** / `X25519 + ML-KEM-768` com **NIST SP 800-227 `MAL-BIND`** → `HKDF-SHA3-256` → `AES-256-GCM`) e AAD canônico `tenant_id || purpose || record_id`. Na `v1.1.0`, `IAM_VAULT_MODE` seleciona entre `http_kv_v2` (`HttpKvVaultAdapter` contra HashiCorp Vault ou OpenBao KV v2) e `local_sealed_file` (`LocalSealedVaultAdapter` standalone `0700`/`0600` sem Vault externo).
 
-O runbook Day-2 detalha AppRole, renovação de token e CBOM pós-rotação em [docs/runbook-sre.md](../runbook-sre.md). Rotação da master seed está no [roadmap](../02-operacao-e-deploy/roadmap-limites-e-features.md).
+O runbook Day-2 detalha AppRole, renovação de token, re-wrap da master seed e CBOM pós-rotação em [docs/runbook-sre.md](../runbook-sre.md) e [docs/ha-pgbouncer-worm-s3-guide.md](../ha-pgbouncer-worm-s3-guide.md).
 
-## Master seed
+## Master seed e rotação online (`salus keys rewrap-master`)
 
-`IAM_PQC_MASTER_SEED_HEX` precisa de pelo menos 64 bytes (128 caracteres hex) em produção. Alternativas lidas pelo código: `IAM_PQC_MASTER_SEED_FILE`, ou derivação a partir de `IAM_VAULT_URL` + `IAM_VAULT_TOKEN`. O processo carrega o material em `Zeroizing`. Sem seed e sem Vault, o boot fora de `IAM_ENV=test` falha.
+`IAM_PQC_MASTER_SEED_HEX` exige pelo menos 64 bytes (128 caracteres hex) em produção. Alternativas lidas pelo código: `IAM_PQC_MASTER_SEED_FILE`, ou derivação a partir de `IAM_VAULT_URL` + `IAM_VAULT_TOKEN`. O processo carrega o material em `Zeroizing`. Sem seed e sem Vault, o boot fora de `IAM_ENV=test` falha.
 
 ```bash
-# gerar seed de laboratório
+# gerar nova seed CSPRNG de 64 bytes (128 hex)
 openssl rand -hex 64
 ```
 
-`/ready` consulta o cofre configurado. Store em memória pode responder health ok sem Vault externo; em produção o Compose exige `IAM_VAULT_TOKEN`.
+`/ready` consulta o cofre configurado. Para rotacionar a master seed raiz sem indisponibilidade na `v1.3.0`:
 
-Não há código para rotacionar a seed nem para reencryptar envelopes já gravados. Trocar a seed no `.env` sem reencrypt deixa `tenants.signing_keys` ilegível.
+1. Exporte a seed anterior em `IAM_PQC_MASTER_SEED_PREVIOUS_HEX` e a nova em `IAM_PQC_MASTER_SEED_HEX`, reiniciando `iam-server` em rolling update (novos selos usam a seed nova; envelopes antigos abrem via fallback `previous_kek`).
+2. Valide em `--dry-run` e execute o re-wrap transacional atômico (`BEGIN ... FOR UPDATE ... COMMIT` em `tenants.signing_keys` + escrita atômica `0600` com verificação pré-rename no `LocalSealedVaultAdapter`):
+   ```bash
+   salus keys rewrap-master --dry-run --database-url "${DATABASE_URL}" --local-vault-dir /var/lib/salus/vault
+   salus keys rewrap-master --database-url "${DATABASE_URL}" --local-vault-dir /var/lib/salus/vault
+   ```
+3. Remova `IAM_PQC_MASTER_SEED_PREVIOUS_HEX` e conclua o rolling restart para aposentar definitivamente a seed antiga.
 
 ## Rotação de chaves de tenant
 

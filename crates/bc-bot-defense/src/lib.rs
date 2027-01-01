@@ -9,10 +9,10 @@ pub use adapters::http_tier2::HttpExternalChallengeVerifier;
 pub use adapters::memory_store::{
     InMemoryDeviceKeyRegistry, InMemoryNonceReplayStore, InMemoryRiskPolicyStore,
 };
-pub use adapters::pg_store::PgDefenseRepository;
+pub use adapters::pg_store::{PgDefenseRepository, PostgresDistributedRateLimiter};
 pub use application::circuit_breaker::{CircuitBreakerState, Tier2CircuitBreaker};
 pub use application::hmac_nonce::HmacChallengeAuthority;
-pub use application::rate_limiter::SlidingWindowRateLimiter;
+pub use application::rate_limiter::{SharedMemoryDistributedRateLimiter, SlidingWindowRateLimiter};
 pub use application::service::BotDefenseService;
 pub use application::tier1_attestation::{
     build_device_attestation_transcript, build_privacy_pass_transcript,
@@ -27,5 +27,5 @@ pub use domain::models::{
 };
 pub use domain::ports::{
     BotDefensePort, ConsumeNonceRecord, DeviceKeyRegistryPort, ExternalChallengeVerifierPort,
-    NonceReplayStorePort, RiskPolicyRepositoryPort,
+    NonceReplayStorePort, RateEvaluation, RateLimiterPort, RiskPolicyRepositoryPort,
 };

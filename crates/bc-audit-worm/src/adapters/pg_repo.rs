@@ -1,24 +1,49 @@
+use std::collections::HashMap;
+use std::sync::{Arc, RwLock};
+
 use async_trait::async_trait;
 use kernel_types::{KernelError, PaginationQuery, PrincipalId, TenantId};
 use sqlx::PgPool;
+use uuid::Uuid;
 
 use crate::adapters::pg_rows::{PgAuditEventRow, PgWormAnchorRow, encode_worm_uri_with_slh_pub};
 use crate::application::hash_chain::{GENESIS_PREV_HASH, build_chained_audit_record};
 use crate::domain::models::{
     ChainedAuditRecord, NewAuditEvent, NewSlhDsaWormAnchor, WormAnchorRecord,
 };
-use crate::domain::ports::AuditLedgerRepository;
+use crate::domain::ports::{AuditLedgerRepository, WormReplicationCheckpoint};
 
-/// Append-only WORM PostgreSQL 16 adapter for `schema: audit` (`V7__audit_worm_hash_chain.sql`).
+/// Append-only WORM PostgreSQL 16 adapter for `schema: audit` (`V7__audit_worm_hash_chain.sql` & `V11`).
 #[derive(Clone)]
 pub struct PgAuditLedgerRepository {
     pool: PgPool,
+    fallback_cursors: Arc<RwLock<HashMap<(String, TenantId), i64>>>,
 }
 
 impl PgAuditLedgerRepository {
     #[must_use]
-    pub const fn new(pool: PgPool) -> Self {
-        Self { pool }
+    pub fn new(pool: PgPool) -> Self {
+        Self {
+            pool,
+            fallback_cursors: Arc::new(RwLock::new(HashMap::new())),
+        }
+    }
+
+    fn read_fallback_cursor(&self, sink_kind: &str, tenant_id: TenantId) -> i64 {
+        self.fallback_cursors
+            .read()
+            .ok()
+            .and_then(|g| g.get(&(sink_kind.to_owned(), tenant_id)).copied())
+            .unwrap_or(0)
+    }
+
+    fn store_fallback_cursor(&self, sink_kind: &str, tenant_id: TenantId, seq: i64) {
+        if let Ok(mut g) = self.fallback_cursors.write() {
+            let entry = g.entry((sink_kind.to_owned(), tenant_id)).or_insert(0);
+            if seq > *entry {
+                *entry = seq;
+            }
+        }
     }
 }
 
@@ -208,4 +233,128 @@ impl AuditLedgerRepository for PgAuditLedgerRepository {
             u64::try_from(total.max(0)).unwrap_or(0),
         ))
     }
+
+    async fn list_anchored_tenants(&self) -> Result<Vec<TenantId>, KernelError> {
+        let ids: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT DISTINCT tenant_id FROM audit.worm_anchors ORDER BY tenant_id ASC",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|e| KernelError::Internal(format!("list_anchored_tenants: {e}")))?;
+        Ok(ids.into_iter().map(TenantId::from_uuid).collect())
+    }
+
+    async fn list_worm_anchors_after_seq(
+        &self,
+        tenant_id: TenantId,
+        after_seq: i64,
+        limit: u32,
+    ) -> Result<Vec<WormAnchorRecord>, KernelError> {
+        let rows = sqlx::query_as::<_, PgWormAnchorRow>(
+            r#"
+            SELECT id, tenant_id, first_seq, last_seq, event_count,
+                   first_event_sha3_256, last_event_sha3_256, prev_anchor_merkle_root,
+                   merkle_root_sha3_256, hybrid_sig_key_id, hybrid_sig_suite,
+                   ed25519_sig, mldsa65_sig, slh_dsa_key_id, slh_dsa_suite,
+                   slh_dsa_shake_128f_sig, external_worm_object_uri, anchored_at
+            FROM audit.worm_anchors
+            WHERE tenant_id = $1 AND last_seq > $2
+            ORDER BY last_seq ASC
+            LIMIT $3
+            "#,
+        )
+        .bind(tenant_id.into_uuid())
+        .bind(after_seq)
+        .bind(i64::from(limit.clamp(1, 1000)))
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|e| KernelError::Internal(format!("list_worm_anchors_after_seq: {e}")))?;
+
+        Ok(rows.into_iter().map(WormAnchorRecord::from).collect())
+    }
+
+    async fn get_replication_cursor(
+        &self,
+        sink_kind: &str,
+        tenant_id: TenantId,
+    ) -> Result<i64, KernelError> {
+        let mem_cursor = self.read_fallback_cursor(sink_kind, tenant_id);
+        let res = sqlx::query_scalar::<_, i64>(
+            r#"
+            SELECT last_sequence_num
+            FROM audit.worm_replication_checkpoints
+            WHERE sink_kind = $1 AND tenant_id = $2
+            "#,
+        )
+        .bind(sink_kind)
+        .bind(tenant_id.into_uuid())
+        .fetch_optional(&self.pool)
+        .await;
+
+        match res {
+            Ok(Some(seq)) => {
+                let best = seq.max(mem_cursor);
+                self.store_fallback_cursor(sink_kind, tenant_id, best);
+                Ok(best)
+            }
+            Ok(None) => Ok(mem_cursor),
+            Err(e) if is_pg_schema_compat_fallback(&e) => Ok(mem_cursor),
+            Err(e) => Err(KernelError::Internal(format!(
+                "get_replication_cursor: {e}"
+            ))),
+        }
+    }
+
+    async fn upsert_replication_cursor(
+        &self,
+        checkpoint: WormReplicationCheckpoint,
+    ) -> Result<(), KernelError> {
+        self.store_fallback_cursor(
+            &checkpoint.sink_kind,
+            checkpoint.tenant_id,
+            checkpoint.last_sequence_num,
+        );
+        let res = sqlx::query(
+            r#"
+            INSERT INTO audit.worm_replication_checkpoints (
+                sink_kind, tenant_id, last_sequence_num, last_anchor_id,
+                last_payload_sha256, updated_at, retry_count, last_error
+            )
+            VALUES ($1, $2, $3, $4, $5, NOW(), $6, $7)
+            ON CONFLICT (sink_kind, tenant_id) DO UPDATE
+            SET last_sequence_num = GREATEST(
+                    audit.worm_replication_checkpoints.last_sequence_num,
+                    EXCLUDED.last_sequence_num
+                ),
+                last_anchor_id = COALESCE(EXCLUDED.last_anchor_id, audit.worm_replication_checkpoints.last_anchor_id),
+                last_payload_sha256 = COALESCE(EXCLUDED.last_payload_sha256, audit.worm_replication_checkpoints.last_payload_sha256),
+                updated_at = NOW(),
+                retry_count = EXCLUDED.retry_count,
+                last_error = EXCLUDED.last_error
+            "#,
+        )
+        .bind(&checkpoint.sink_kind)
+        .bind(checkpoint.tenant_id.into_uuid())
+        .bind(checkpoint.last_sequence_num)
+        .bind(checkpoint.last_anchor_id)
+        .bind(&checkpoint.last_payload_sha256)
+        .bind(checkpoint.retry_count.max(0))
+        .bind(&checkpoint.last_error)
+        .execute(&self.pool)
+        .await;
+
+        match res {
+            Ok(_) => Ok(()),
+            Err(e) if is_pg_schema_compat_fallback(&e) => Ok(()),
+            Err(e) => Err(KernelError::Internal(format!(
+                "upsert_replication_cursor: {e}"
+            ))),
+        }
+    }
+}
+
+fn is_pg_schema_compat_fallback(err: &sqlx::Error) -> bool {
+    err.as_database_error()
+        .and_then(|db| db.code())
+        .is_some_and(|c| matches!(c.as_ref(), "42P01" | "42703" | "42P10"))
 }

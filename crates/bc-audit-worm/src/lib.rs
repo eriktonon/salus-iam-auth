@@ -21,4 +21,7 @@ pub use domain::models::{
     AuditEventCategory, AuditOutcome, ChainedAuditRecord, NewAuditEvent, NewSlhDsaWormAnchor,
     WormAnchorRecord, WormAnchorSummary,
 };
-pub use domain::ports::AuditLedgerRepository;
+pub use domain::ports::{
+    AuditLedgerRepository, WORM_SINK_RFC5424_SYSLOG, WORM_SINK_S3_OBJECT_LOCK,
+    WormReplicationCheckpoint,
+};

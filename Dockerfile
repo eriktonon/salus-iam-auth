@@ -169,7 +169,7 @@ RUN ["/usr/local/bin/salus", "--version"]
 # -----------------------------------------------------------------------------
 FROM runtime-base AS iam-worker
 
-ARG VERSION=1.2.1
+ARG VERSION=1.3.0
 ARG VCS_REF=dev
 ARG BUILD_DATE=2026-12-30
 
@@ -196,7 +196,7 @@ ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/iam-worker"]
 # -----------------------------------------------------------------------------
 FROM runtime-base AS salus-cli
 
-ARG VERSION=1.2.1
+ARG VERSION=1.3.0
 ARG VCS_REF=dev
 ARG BUILD_DATE=2026-12-30
 
@@ -221,7 +221,7 @@ ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/salus"]
 # -----------------------------------------------------------------------------
 FROM runtime-base AS iam-server
 
-ARG VERSION=1.2.1
+ARG VERSION=1.3.0
 ARG VCS_REF=dev
 ARG BUILD_DATE=2026-12-30
 

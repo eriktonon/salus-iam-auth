@@ -36,11 +36,16 @@ async fn pg16_e2e_client_lifecycle_allowed_audiences_and_idor() {
         .await
         .expect("failed to connect to PostgreSQL 16 test database");
 
-    let cfg = IamServerConfig::for_test(
+    let mut cfg = IamServerConfig::for_test(
         "https://iam.salus.internal:8460",
         "iam.salus.internal",
         "https://iam.salus.internal:8460",
     );
+    let seed_hex = std::env::var("IAM_PQC_MASTER_SEED_HEX")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| "31".repeat(64));
+    cfg.pqc_master_seed_hex = Some(zeroize::Zeroizing::new(seed_hex));
     let state = IamAppState::from_postgres(cfg, pool.clone())
         .expect("IamAppState::from_postgres should initialize cleanly");
     let app = build_rest_router(state);

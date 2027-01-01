@@ -1,0 +1,239 @@
+# =============================================================================
+# Salus IAM Auth v1.3 — PodDisruptionBudgets, HPA & Zero-Trust NetworkPolicies
+# =============================================================================
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: salus-iam-server-pdb
+  namespace: salus-iam
+  labels:
+    app.kubernetes.io/name: salus-iam-server
+    app.kubernetes.io/component: availability
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: salus-iam-server
+      app.kubernetes.io/component: identity-server
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: salus-pgbouncer-pdb
+  namespace: salus-iam
+  labels:
+    app.kubernetes.io/name: salus-pgbouncer
+    app.kubernetes.io/component: availability
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: salus-pgbouncer
+      app.kubernetes.io/component: database-pooler
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: salus-iam-server-hpa
+  namespace: salus-iam
+  labels:
+    app.kubernetes.io/name: salus-iam-server
+    app.kubernetes.io/component: autoscaling
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: salus-iam-server
+  minReplicas: 2
+  maxReplicas: 10
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 300
+      policies:
+        - type: Pods
+          value: 1
+          periodSeconds: 60
+    scaleUp:
+      stabilizationWindowSeconds: 0
+      policies:
+        - type: Pods
+          value: 2
+          periodSeconds: 30
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: Utilization
+          averageUtilization: 80
+---
+# 1. Default Deny All Ingress & Egress within namespace `salus-iam`
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: salus-iam
+  labels:
+    app.kubernetes.io/name: salus-iam-auth
+    app.kubernetes.io/component: zero-trust-network
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+# 2. Zero-Trust Policy for `salus-iam-server` (:8460 HTTPS, :8461 gRPC, :8462 Metrics)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-iam-server-traffic
+  namespace: salus-iam
+  labels:
+    app.kubernetes.io/name: salus-iam-server
+    app.kubernetes.io/component: zero-trust-network
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: salus-iam-server
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              salus.io/iam-ingress-allowed: "true"
+        - podSelector: {}
+      ports:
+        - protocol: TCP
+          port: 8460
+        - protocol: TCP
+          port: 8461
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+      ports:
+        - protocol: TCP
+          port: 8462
+  egress:
+    # CoreDNS resolution
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # Internal PgBouncer Transaction Pooler (:6432)
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: salus-pgbouncer
+      ports:
+        - protocol: TCP
+          port: 6432
+    # PostgreSQL Read Replica (:5432) & Vault / OpenBao (:8200) & Optional Tier 2 (:443)
+    - ports:
+        - protocol: TCP
+          port: 5432
+        - protocol: TCP
+          port: 8200
+        - protocol: TCP
+          port: 443
+---
+# 3. Zero-Trust Policy for `salus-iam-worker` (ZERO Ingress, Controlled Outbox/WORM Egress)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-iam-worker-traffic
+  namespace: salus-iam
+  labels:
+    app.kubernetes.io/name: salus-iam-worker
+    app.kubernetes.io/component: zero-trust-network
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: salus-iam-worker
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress: []
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: salus-pgbouncer
+      ports:
+        - protocol: TCP
+          port: 6432
+    # Vault (:8200), WORM S3 Object Lock (:9000/:443), SIEM Syslog TLS (:6514/:1514)
+    - ports:
+        - protocol: TCP
+          port: 8200
+        - protocol: TCP
+          port: 9000
+        - protocol: TCP
+          port: 6514
+        - protocol: TCP
+          port: 1514
+        - protocol: TCP
+          port: 443
+---
+# 4. Zero-Trust Policy for `salus-pgbouncer` (Ingress strictly from server/worker pods)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-pgbouncer-traffic
+  namespace: salus-iam
+  labels:
+    app.kubernetes.io/name: salus-pgbouncer
+    app.kubernetes.io/component: zero-trust-network
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: salus-pgbouncer
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: salus-iam-server
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: salus-iam-worker
+      ports:
+        - protocol: TCP
+          port: 6432
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - ports:
+        - protocol: TCP
+          port: 5432

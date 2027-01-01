@@ -186,6 +186,40 @@ printf '%s\n' "${ROTATE_RESP}" | jq .
 2. Caso o certificado X.509 de `:8460`/`:8461` esteja a `< 21 dias` do vencimento, substitua `/etc/sovereign-iam/certs/iam-server.{crt,key}` (`chmod 0400` para UID `10001`).
 3. Valide com `./deploy/preflight-check.sh --upgrade` (confirma validade `>= 7 dias`) e recrie os containers de aplicação com `docker compose up -d --force-recreate --no-deps iam-server iam-worker`.
 
+### 4.4. Rotação Online Sem Downtime da Master Seed Raiz (`salus keys rewrap-master`)
+
+Quando a política de governança criptográfica exigir rotação da KEK raiz (`IAM_PQC_MASTER_SEED_HEX`) sem interromper logins, emissão OAuth 2.1/DPoP ou validação de JWKS:
+
+```bash
+# 1. Gerar nova seed CSPRNG de 64 bytes (128 hex chars) e executar snapshot pre-rewrap
+NEW_MASTER_SEED_HEX="$(openssl rand -hex 64)"
+./scripts/db-backup.sh --tag "pre-master-rewrap-$(date -u +%Y%m%d)"
+
+# 2. Habilitar janela dual-seed no iam-server:
+#    - IAM_PQC_MASTER_SEED_PREVIOUS_HEX recebe a seed anterior
+#    - IAM_PQC_MASTER_SEED_HEX recebe NEW_MASTER_SEED_HEX
+#    Novas escritas cifram com a seed nova; envelopes antigos decifram via previous_kek.
+
+# 3. Validar 100% dos envelopes em modo --dry-run (nenhuma mutacao em disco ou PostgreSQL)
+salus keys rewrap-master \
+  --old-seed-hex "${OLD_MASTER_SEED_HEX}" \
+  --new-seed-hex "${NEW_MASTER_SEED_HEX}" \
+  --database-url "${DATABASE_URL}" \
+  --local-vault-dir /var/lib/salus/vault \
+  --dry-run | jq .
+
+# 4. Executar re-wrap atomico (BEGIN ... FOR UPDATE ... COMMIT em tenants.signing_keys
+#    + escrita atomica 0600 com fsync e reabertura verificada antes do rename em disco)
+salus keys rewrap-master \
+  --old-seed-hex "${OLD_MASTER_SEED_HEX}" \
+  --new-seed-hex "${NEW_MASTER_SEED_HEX}" \
+  --database-url "${DATABASE_URL}" \
+  --local-vault-dir /var/lib/salus/vault | jq .
+# Saida esperada: {"status":"ok","local_files_rewrapped":N,"db_rows_rewrapped":M,"dry_run":false}
+
+# 5. Remover IAM_PQC_MASTER_SEED_PREVIOUS_HEX e concluir o rolling restart dos pods/containers
+```
+
 ---
 
 ## 5. Offboarding Corporativo de Emergência via SCIM 2.0
@@ -363,3 +397,23 @@ DELETE FROM audit.events WHERE chain_seq = 1;
 -- ERROR: WORM_IMMUTABILITY_VIOLATION: DELETE on audit.events is strictly prohibited (AD-10)
 ROLLBACK;
 ```
+
+### 7.4. Auditoria dos Checkpoints de Replicação WORM S3 Object Lock e Syslog RFC 5424
+
+Quando `IAM_WORM_S3_ACCESS_KEY`/`IAM_WORM_S3_SECRET_KEY` e/ou `IAM_WAZUH_SYSLOG_ENDPOINT` (`tls://...:6514` ou `tcp://...:1514`) estão ativos no `iam-worker`, acompanhe o cursor persistido por `(sink_kind, tenant_id)` frente ao último `last_seq` selado:
+
+```sql
+SELECT
+    w.tenant_id,
+    MAX(w.last_seq) AS max_anchored_seq,
+    COALESCE(MAX(cp.last_sequence_num) FILTER (WHERE cp.sink_kind = 's3_object_lock'), 0) AS s3_replicated_seq,
+    COALESCE(MAX(cp.last_sequence_num) FILTER (WHERE cp.sink_kind = 'rfc5424_syslog'), 0) AS syslog_exported_seq,
+    COALESCE(MAX(cp.retry_count), 0) AS max_retry_count
+FROM audit.worm_anchors w
+LEFT JOIN audit.worm_replication_checkpoints cp
+    ON cp.tenant_id = w.tenant_id
+GROUP BY w.tenant_id
+ORDER BY w.tenant_id ASC;
+```
+
+Guia completo de Kubernetes HA, PgBouncer, Rate-Limit Distribuído e WORM S3: [docs/ha-pgbouncer-worm-s3-guide.md](ha-pgbouncer-worm-s3-guide.md).

@@ -4,6 +4,38 @@ Todas as mudanças notáveis do Salus IAM Auth entram neste arquivo.
 
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). O versionamento segue [Semantic Versioning](https://semver.org/lang/pt-BR/).
 
+## [1.3.0] - 2026-12-31
+
+### English
+
+#### Added
+
+- **Kubernetes `PodSecurity: restricted` HA Blueprint, PgBouncer Pooling & Distributed Rate Limiting (`salus-iam-auth#1`):**
+  - Production Kubernetes manifests (`k8s/`) for multi-replica `iam-server` (`replicas: 2..N`, `PodDisruptionBudget`, `TopologySpreadConstraints`, `HorizontalPodAutoscaler`, `NetworkPolicy`) and singleton `iam-worker` running Distroless `FROM scratch` as UID `10001` with `readOnlyRootFilesystem: true` and native `salus healthcheck` probes.
+  - Transaction-mode PgBouncer compatibility (`pool_mode = transaction` with configurable `sqlx` statement-cache capacity and optional read-replica routing) plus shared distributed rate-limiting across pods (`Migration V11`).
+- **Automated S3 Object Lock WORM Replicator & TLS 1.3 RFC 5424 Syslog Exporter (`salus-iam-auth#2`, `bc-audit-worm` & `iam-worker`):**
+  - Pure-Rust AWS Signature Version 4 (`AWS4-HMAC-SHA256`) S3 Object Lock exporter in `iam-worker` (`PUT /{bucket}/worm-anchors/{tenant_id}/seq-{last_seq:012}-{anchor_id}.json`) enforcing `x-amz-object-lock-mode` (`COMPLIANCE`/`GOVERNANCE`), `x-amz-object-lock-retain-until-date`, dual `x-amz-checksum-sha256` (Base64) + `x-amz-content-sha256` (Hex) digests, and exponential-backoff cursor persistence in `audit.worm_replication_checkpoints`.
+  - RFC 5424 + RFC 6587 octet-counted Syslog exporter over hybrid post-quantum TLS 1.3 (`tls://host:6514`, `X25519MLKEM768`) or TCP (`tcp://host:1514`) streaming `SLH-DSA-SHAKE-128f` WORM receipts to Wazuh/SIEM collectors.
+- **Zero-Downtime Online Root Master-Seed Rotation (`salus-iam-auth#2`, `kernel-vault`, `iam-server` & `salus-cli`):**
+  - Dual-seed fallback (`IAM_PQC_MASTER_SEED_HEX` + `IAM_PQC_MASTER_SEED_PREVIOUS_HEX`) in `PqcEnvelopeVault`, encrypting all new envelopes with the primary KEK while transparently opening pre-rotation envelopes without session or JWKS downtime.
+  - New `salus keys rewrap-master` subcommand (`--old-seed-hex`, `--new-seed-hex`, `--database-url`, `--local-vault-dir`, `--dry-run`) executing single-transaction PostgreSQL `BEGIN ... FOR UPDATE ... COMMIT` re-encryption of `tenants.signing_keys` and atomic `0600` pre-rename verified re-wrapping on `LocalSealedVaultAdapter`.
+  - New bilingual HA & WORM operational guides (`docs/en/ha-pgbouncer-worm-s3-guide.md` and `docs/ha-pgbouncer-worm-s3-guide.md`).
+
+### Português (PT-BR)
+
+#### Added
+
+- **Manifestos Kubernetes `PodSecurity: restricted` HA, PgBouncer e Rate-Limit Distribuído (`salus-iam-auth#1`):**
+  - Manifestos Kubernetes de produção (`k8s/`) para `iam-server` multi-réplica (`replicas: 2..N`, `PodDisruptionBudget`, `TopologySpreadConstraints`, `HorizontalPodAutoscaler`, `NetworkPolicy`) e `iam-worker` sobre imagem Distroless `FROM scratch` (UID `10001`, `readOnlyRootFilesystem: true` e probes nativos `salus healthcheck`).
+  - Compatibilidade homologada com PgBouncer transacional (`pool_mode = transaction`, controle de statement cache no `sqlx` e réplica de leitura opcional) e rate-limiting compartilhado entre pods (`Migration V11`).
+- **Replicador Automático WORM S3 Object Lock e Exportador Syslog TLS 1.3 RFC 5424 (`salus-iam-auth#2`, `bc-audit-worm` & `iam-worker`):**
+  - Exportador S3 Object Lock `AWS4-HMAC-SHA256` puro em Rust no `iam-worker` (`PUT /{bucket}/worm-anchors/{tenant_id}/seq-{last_seq:012}-{anchor_id}.json`) com `x-amz-object-lock-mode` (`COMPLIANCE`/`GOVERNANCE`), `x-amz-object-lock-retain-until-date`, validação dupla `x-amz-checksum-sha256` (Base64) + `x-amz-content-sha256` (Hex) e cursor idempotente com backoff exponencial em `audit.worm_replication_checkpoints`.
+  - Exportador Syslog RFC 5424 + framing octet-counted RFC 6587 sobre TLS 1.3 pós-quântico (`tls://host:6514`, `X25519MLKEM768`) ou TCP (`tcp://host:1514`) para Wazuh/SIEM.
+- **Rotação Online Sem Downtime da Master Seed Raiz (`salus-iam-auth#2`, `kernel-vault`, `iam-server` & `salus-cli`):**
+  - Fallback dual-seed (`IAM_PQC_MASTER_SEED_HEX` + `IAM_PQC_MASTER_SEED_PREVIOUS_HEX`) no `PqcEnvelopeVault`, cifrando novos registros com a seed primária e abrindo envelopes legados sem indisponibilidade de sessões ou JWKS.
+  - Novo comando `salus keys rewrap-master` (`--old-seed-hex`, `--new-seed-hex`, `--database-url`, `--local-vault-dir`, `--dry-run`) realizando re-wrap transacional `BEGIN ... FOR UPDATE ... COMMIT` em `tenants.signing_keys` e escrita atômica `0600` verificada antes do `rename` no `LocalSealedVaultAdapter`.
+  - Novos guias operacionais bilíngues (`docs/ha-pgbouncer-worm-s3-guide.md` e `docs/en/ha-pgbouncer-worm-s3-guide.md`).
+
 ## [1.2.1] - 2026-12-29
 
 ### Added
